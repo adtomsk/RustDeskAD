@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""RustDeskAD: наложить наши настройки и значки на исходники RustDesk (корень checkout = cwd или --root).
+
+Решения владельца 06.12.2026 (PR-40, #57): сервер rdid.3dkv.ru и наш публичный ключ вшиты,
+API https://rd.3dkv.ru, логин НЕ вшивается; своё имя пакета Android и название RustDeskAD;
+значки владельца (ad/assets) поверх стандартных при каждой сборке; баннер и запуск на Android TV.
+
+Каждая замена проверяет, что исходный текст найден ровно один раз: если upstream изменил
+код — ошибка (STOP), а не тихий пропуск. Повторный запуск безопасен (уже применённое пропускается).
+Секретов не содержит: публичный ключ сервера — открытые данные.
+"""
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+ID_SERVER = 'rdid.3dkv.ru'
+PUB_KEY = 'Uq4QRONrgl3tgMWx18RC6U3W+2TWoQqdvrfPyngDJnU='
+API_SERVER = 'https://rd.3dkv.ru'
+APP_LABEL = 'RustDeskAD'
+APPLICATION_ID = 'ru.adtomsk.rustdeskad'
+
+# (файл, было, стало)
+REPLACEMENTS = [
+    ('libs/hbb_common/src/config.rs',
+     'pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];',
+     f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{ID_SERVER}"];'),
+    ('libs/hbb_common/src/config.rs',
+     'pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";',
+     f'pub const RS_PUB_KEY: &str = "{PUB_KEY}";'),
+    # API по умолчанию (иначе запросы ушли бы на admin.rustdesk.com)
+    ('src/common.rs',
+     '    "https://admin.rustdesk.com".to_owned()\n}',
+     f'    "{API_SERVER}".to_owned()\n}}'),
+    ('flutter/android/app/build.gradle',
+     'applicationId "com.carriez.flutter_hbb"',
+     f'applicationId "{APPLICATION_ID}"'),
+    ('flutter/android/app/src/main/AndroidManifest.xml',
+     '        android:label="RustDesk"\n',
+     f'        android:label="{APP_LABEL}"\n        android:banner="@mipmap/tv_banner"\n'),
+    ('flutter/android/app/src/main/AndroidManifest.xml',
+     '                <category android:name="android.intent.category.LAUNCHER" />\n',
+     '                <category android:name="android.intent.category.LAUNCHER" />\n'
+     '                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />\n'),
+    ('flutter/android/app/src/main/AndroidManifest.xml',
+     '    <queries>\n',
+     '    <uses-feature android:name="android.software.leanback" android:required="false" />\n'
+     '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n\n'
+     '    <queries>\n'),
+]
+
+# каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
+ASSET_TREES = ('flutter', 'res')
+
+
+class ApplyError(Exception):
+    pass
+
+
+def replace_once(text, old, new, where):
+    if new in text:
+        return text, False  # уже применено (new может содержать old — проверяем new первым)
+    n = text.count(old)
+    if n != 1:
+        raise ApplyError(f'{where}: ожидалось 1 вхождение, найдено {n}: {old[:70]!r}')
+    return text.replace(old, new), True
+
+
+def apply(root: Path, assets: Path, dry=False):
+    changed = []
+    for rel, old, new in REPLACEMENTS:
+        p = root / rel
+        if not p.is_file():
+            raise ApplyError(f'нет файла {rel}')
+        raw = p.read_bytes().decode('utf-8')
+        crlf = '\r\n' in raw
+        text = raw.replace('\r\n', '\n')
+        text, did = replace_once(text, old, new, rel)
+        if did:
+            changed.append(rel)
+            if not dry:
+                out = text.replace('\n', '\r\n') if crlf else text
+                p.write_bytes(out.encode('utf-8'))
+    copied = 0
+    for tree in ASSET_TREES:
+        src = assets / tree
+        if not src.is_dir():
+            raise ApplyError(f'нет каталога ресурсов {src}')
+        for f in sorted(src.rglob('*')):
+            if f.is_file():
+                dst = root / f.relative_to(assets)
+                if dst.is_file() and dst.read_bytes() == f.read_bytes():
+                    continue  # уже на месте
+                changed.append(str(f.relative_to(assets)).replace('\\', '/'))
+                if not dry:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(f, dst)
+                copied += 1
+    return changed, copied
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--root', default='.', help='корень исходников RustDesk')
+    ap.add_argument('--assets', default=None, help='каталог ресурсов (по умолчанию ad/assets)')
+    ap.add_argument('--dry', action='store_true', help='только проверить, ничего не писать')
+    ap.add_argument('--check', action='store_true',
+                    help='для CI: ничего не писать; код 1, если какая-то правка ещё не наложена')
+    a = ap.parse_args(argv)
+    root = Path(a.root).resolve()
+    assets = Path(a.assets).resolve() if a.assets else root / 'ad' / 'assets'
+    try:
+        changed, copied = apply(root, assets, a.dry or a.check)
+    except ApplyError as e:
+        print(f'STOP: {e}', file=sys.stderr)
+        return 2
+    print(f'изменено файлов: {len(set(changed))} ({", ".join(sorted(set(changed))) or "—"}); ресурсов: {copied}'
+          + (' [dry]' if a.dry else ''))
+    if a.check and changed:
+        print('STOP: правки RustDeskAD не наложены — запустите ad/apply.py и закоммитьте', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

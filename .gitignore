@@ -60,3 +60,7 @@ flutter/web/
 /third_party/libdrmtap/
 # Local git worktrees
 .worktrees/
+# RustDeskAD: наши значки (upstream игнорирует *png)
+!ad/assets/**/*.png
+!ad/assets/*.png
+!flutter/android/app/src/main/res/mipmap-*/*.png

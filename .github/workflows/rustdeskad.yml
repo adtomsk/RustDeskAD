@@ -1,0 +1,38 @@
+# RustDeskAD: сборка Android (arm64, armv7) и Windows x64 с вшитыми rdid.3dkv.ru, ключом и API https://rd.3dkv.ru.
+# Запуск: вручную (Actions → RustDeskAD → Run workflow) или push в ветку ad с изменениями в ad/.
+# Расписание (раз в месяц) включается отдельно, после первой проверенной сборки (решение владельца 06.12.2026).
+name: RustDeskAD
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ad]
+    paths: ["ad/**", ".github/workflows/rustdeskad.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rustdeskad
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: RustDeskAD patches are applied
+        run: python3 ad/apply.py --check
+
+  build:
+    needs: [check]
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "rustdeskad-1.5.3"
+      publish-update-metadata: false
