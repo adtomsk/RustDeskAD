@@ -443,6 +443,9 @@ class InputService : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.N)
     fun onKeyEvent(data: ByteArray) {
         val keyEvent = KeyEvent.parseFrom(data)
+        if (tryHandleDpadKeyEvent(keyEvent)) {  // RustDeskAD: стрелки/Enter как пульт
+            return
+        }
         val keyboardMode = keyEvent.getMode()
 
         var textToCommit: String? = null
@@ -514,6 +517,32 @@ class InputService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
+    // передаются как кнопки пульта через GLOBAL_ACTION_DPAD_* (API 33+). Enter = «ОК».
+    private fun tryHandleDpadKeyEvent(keyEvent: KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val code = if (keyEvent.hasControlKey()) when (keyEvent.getControlKey()) {
+            hbb.MessageOuterClass.ControlKey.UpArrow -> KeyEventAndroid.KEYCODE_DPAD_UP
+            hbb.MessageOuterClass.ControlKey.DownArrow -> KeyEventAndroid.KEYCODE_DPAD_DOWN
+            hbb.MessageOuterClass.ControlKey.LeftArrow -> KeyEventAndroid.KEYCODE_DPAD_LEFT
+            hbb.MessageOuterClass.ControlKey.RightArrow -> KeyEventAndroid.KEYCODE_DPAD_RIGHT
+            hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER
+            else -> 0
+        } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        val action = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> GLOBAL_ACTION_DPAD_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> GLOBAL_ACTION_DPAD_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> GLOBAL_ACTION_DPAD_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> GLOBAL_ACTION_DPAD_CENTER
+            else -> return false
+        }
+        if (keyEvent.getDown() || keyEvent.getPress()) {
+            performGlobalAction(action)
+        }
+        return true
     }
 
     private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {

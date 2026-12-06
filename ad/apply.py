@@ -20,6 +20,35 @@ API_SERVER = 'https://rd.3dkv.ru'
 APP_LABEL = 'RustDeskAD'
 APPLICATION_ID = 'ru.adtomsk.rustdeskad'
 
+INPUT_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/InputService.kt'
+DPAD_FUNC = '''    // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
+    // передаются как кнопки пульта через GLOBAL_ACTION_DPAD_* (API 33+). Enter = «ОК».
+    private fun tryHandleDpadKeyEvent(keyEvent: KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val code = if (keyEvent.hasControlKey()) when (keyEvent.getControlKey()) {
+            hbb.MessageOuterClass.ControlKey.UpArrow -> KeyEventAndroid.KEYCODE_DPAD_UP
+            hbb.MessageOuterClass.ControlKey.DownArrow -> KeyEventAndroid.KEYCODE_DPAD_DOWN
+            hbb.MessageOuterClass.ControlKey.LeftArrow -> KeyEventAndroid.KEYCODE_DPAD_LEFT
+            hbb.MessageOuterClass.ControlKey.RightArrow -> KeyEventAndroid.KEYCODE_DPAD_RIGHT
+            hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER
+            else -> 0
+        } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        val action = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> GLOBAL_ACTION_DPAD_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> GLOBAL_ACTION_DPAD_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> GLOBAL_ACTION_DPAD_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> GLOBAL_ACTION_DPAD_CENTER
+            else -> return false
+        }
+        if (keyEvent.getDown() || keyEvent.getPress()) {
+            performGlobalAction(action)
+        }
+        return true
+    }
+
+'''
+
 # (файл, было, стало)
 REPLACEMENTS = [
     ('libs/hbb_common/src/config.rs',
@@ -47,6 +76,17 @@ REPLACEMENTS = [
      '    <uses-feature android:name="android.software.leanback" android:required="false" />\n'
      '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n\n'
      '    <queries>\n'),
+    # Android TV без сенсора (07.12.2026, Homatics Box R 4K Plus): на API 33+ клавиши уходят только в поле
+    # ввода, касания приставка не понимает — стрелки и Enter управляющей стороны → GLOBAL_ACTION_DPAD_*
+    (INPUT_SERVICE,
+     '        val keyEvent = KeyEvent.parseFrom(data)\n',
+     '        val keyEvent = KeyEvent.parseFrom(data)\n'
+     '        if (tryHandleDpadKeyEvent(keyEvent)) {  // RustDeskAD: стрелки/Enter как пульт\n'
+     '            return\n'
+     '        }\n'),
+    (INPUT_SERVICE,
+     '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n',
+     DPAD_FUNC + '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n'),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
