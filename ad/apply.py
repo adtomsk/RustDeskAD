@@ -49,6 +49,35 @@ DPAD_FUNC = '''    // RustDeskAD (PR-40): Android TV без сенсора — �
 
 '''
 
+OVERLAY = 'flutter/lib/common/widgets/overlay.dart'
+PAD_HELPER = '''  // RustDeskAD (PR-40): remote-control pad for Android TV (arrows + OK -> D-pad on the TV side)
+  final void Function(String key)? onKeyPressed;
+
+  Widget _padButton(String key, IconData icon) => IconButton(
+      color: Colors.white,
+      onPressed: () => onKeyPressed?.call(key),
+      splashRadius: kDesktopIconButtonSplashRadius,
+      icon: Icon(icon),
+      iconSize: 24 * scale);
+
+'''
+PAD_ROW = '''                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                    if (onKeyPressed != null)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _padButton('VK_LEFT', Icons.keyboard_arrow_left),
+                          _padButton('VK_UP', Icons.keyboard_arrow_up),
+                          _padButton('VK_DOWN', Icons.keyboard_arrow_down),
+                          _padButton('VK_RIGHT', Icons.keyboard_arrow_right),
+                          _padButton('VK_RETURN', Icons.radio_button_checked),
+                        ],
+                      ),
+                    Row(
+'''
+
 # (файл, было, стало)
 REPLACEMENTS = [
     ('libs/hbb_common/src/config.rs',
@@ -87,6 +116,36 @@ REPLACEMENTS = [
     (INPUT_SERVICE,
      '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n',
      DPAD_FUNC + '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n'),
+    # экранный пульт (07.12.2026, просьба владельца): второй ряд ◀ ▲ ▼ ▶ ОК в плавающей панели
+    # «Назад/Домой/Недавние», которую RustDesk показывает при подключении к Android (ПК и телефон)
+    (OVERLAY,
+     '      this.onHidePressed,\n',
+     '      this.onHidePressed,\n      this.onKeyPressed,\n'),
+    (OVERLAY,
+     '  final VoidCallback? onHidePressed;\n\n',
+     '  final VoidCallback? onHidePressed;\n' + PAD_HELPER),
+    (OVERLAY,
+     '                    child: Row(\n'
+     '                      mainAxisAlignment: MainAxisAlignment.spaceAround,\n'
+     '                      children: [\n'
+     '                        IconButton(\n'
+     '                            color: Colors.white,\n'
+     '                            onPressed: onBackPressed,\n',
+     PAD_ROW +
+     '                      mainAxisAlignment: MainAxisAlignment.spaceAround,\n'
+     '                      children: [\n'
+     '                        IconButton(\n'
+     '                            color: Colors.white,\n'
+     '                            onPressed: onBackPressed,\n'),
+    (OVERLAY,
+     '                      ],\n                    ),\n                  )));\n',
+     '                      ],\n                    ),\n                  ]),\n                  )));\n'),
+    ('flutter/lib/common.dart',
+     '    const double overlayW = 200;\n    const double overlayH = 45;\n',
+     '    const double overlayW = 240;  // RustDeskAD: + remote pad row\n    const double overlayH = 100;\n'),
+    ('flutter/lib/common.dart',
+     '      onHidePressed: onHide,\n',
+     '      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)

@@ -176,6 +176,7 @@ class DraggableMobileActions extends StatelessWidget {
       this.onRecentPressed,
       this.onHomePressed,
       this.onHidePressed,
+      this.onKeyPressed,
       required this.position,
       required this.width,
       required this.height,
@@ -189,6 +190,15 @@ class DraggableMobileActions extends StatelessWidget {
   final VoidCallback? onHomePressed;
   final VoidCallback? onRecentPressed;
   final VoidCallback? onHidePressed;
+  // RustDeskAD (PR-40): remote-control pad for Android TV (arrows + OK -> D-pad on the TV side)
+  final void Function(String key)? onKeyPressed;
+
+  Widget _padButton(String key, IconData icon) => IconButton(
+      color: Colors.white,
+      onPressed: () => onKeyPressed?.call(key),
+      splashRadius: kDesktopIconButtonSplashRadius,
+      icon: Icon(icon),
+      iconSize: 24 * scale);
 
   @override
   Widget build(BuildContext context) {
@@ -207,7 +217,21 @@ class DraggableMobileActions extends StatelessWidget {
                         color: MyTheme.accent.withOpacity(0.4),
                         borderRadius:
                             BorderRadius.all(Radius.circular(15 * scale))),
-                    child: Row(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                    if (onKeyPressed != null)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _padButton('VK_LEFT', Icons.keyboard_arrow_left),
+                          _padButton('VK_UP', Icons.keyboard_arrow_up),
+                          _padButton('VK_DOWN', Icons.keyboard_arrow_down),
+                          _padButton('VK_RIGHT', Icons.keyboard_arrow_right),
+                          _padButton('VK_RETURN', Icons.radio_button_checked),
+                        ],
+                      ),
+                    Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         IconButton(
@@ -242,6 +266,7 @@ class DraggableMobileActions extends StatelessWidget {
                             iconSize: 24 * scale),
                       ],
                     ),
+                  ]),
                   )));
         });
   }
