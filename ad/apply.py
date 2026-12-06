@@ -51,6 +51,8 @@ REPLACEMENTS = [
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
 ASSET_TREES = ('flutter', 'res')
+# не копировать: каталоги, которых нет в репозитории upstream (flutter/web генерируется; веб-версию не собираем)
+ASSET_SKIP = ('flutter/web/',)
 
 
 class ApplyError(Exception):
@@ -87,7 +89,8 @@ def apply(root: Path, assets: Path, dry=False):
         if not src.is_dir():
             raise ApplyError(f'нет каталога ресурсов {src}')
         for f in sorted(src.rglob('*')):
-            if f.is_file():
+            rel = f.relative_to(assets).as_posix()
+            if f.is_file() and not rel.startswith(ASSET_SKIP):
                 dst = root / f.relative_to(assets)
                 if dst.is_file() and dst.read_bytes() == f.read_bytes():
                     continue  # уже на месте
