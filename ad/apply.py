@@ -50,32 +50,75 @@ DPAD_FUNC = '''    // RustDeskAD (PR-40): Android TV без сенсора — �
 '''
 
 OVERLAY = 'flutter/lib/common/widgets/overlay.dart'
-PAD_HELPER = '''  // RustDeskAD (PR-40): remote-control pad for Android TV (arrows + OK -> D-pad on the TV side)
+# экранный пульт: при подключении к Android плавающая панель «Назад/Домой/Недавние» заменяется пультом
+REMOTE_UI = '''  final VoidCallback? onHidePressed;
+  // RustDeskAD (PR-40): on-screen TV remote (D-pad + OK, back/home, volume) for Android peers
   final void Function(String key)? onKeyPressed;
+  final VoidCallback? onVolumeUp;
+  final VoidCallback? onVolumeDown;
 
-  Widget _padButton(String key, IconData icon) => IconButton(
+  Widget _remoteButton(IconData icon, VoidCallback? onPressed, {double size = 26}) => IconButton(
       color: Colors.white,
-      onPressed: () => onKeyPressed?.call(key),
+      onPressed: onPressed,
       splashRadius: kDesktopIconButtonSplashRadius,
       icon: Icon(icon),
-      iconSize: 24 * scale);
+      iconSize: size * scale);
 
-'''
-PAD_ROW = '''                    child: Column(
+  Widget _dpad(String key, IconData icon) =>
+      _remoteButton(icon, () => onKeyPressed?.call(key), size: 34);
+
+  Widget _buildRemote() {
+    return Draggable(
+        position: position,
+        width: scale * width,
+        height: scale * height,
+        builder: (_, onPanUpdate) {
+          return GestureDetector(
+              onPanUpdate: onPanUpdate,
+              child: Card(
+                  color: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  child: Container(
+                    decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.6),
+                        borderRadius:
+                            BorderRadius.all(Radius.circular(30 * scale))),
+                    child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                    if (onKeyPressed != null)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _padButton('VK_LEFT', Icons.keyboard_arrow_left),
-                          _padButton('VK_UP', Icons.keyboard_arrow_up),
-                          _padButton('VK_DOWN', Icons.keyboard_arrow_down),
-                          _padButton('VK_RIGHT', Icons.keyboard_arrow_right),
-                          _padButton('VK_RETURN', Icons.radio_button_checked),
-                        ],
-                      ),
-                    Row(
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.arrow_back, onBackPressed),
+                              _remoteButton(Icons.home, onHomePressed),
+                              _remoteButton(Icons.close, onHidePressed, size: 20),
+                            ]),
+                        _dpad('VK_UP', Icons.keyboard_arrow_up),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _dpad('VK_LEFT', Icons.keyboard_arrow_left),
+                              _dpad('VK_RETURN', Icons.radio_button_checked),
+                              _dpad('VK_RIGHT', Icons.keyboard_arrow_right),
+                            ]),
+                        _dpad('VK_DOWN', Icons.keyboard_arrow_down),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.volume_down, onVolumeDown),
+                              _remoteButton(Icons.more_horiz, onRecentPressed),
+                              _remoteButton(Icons.volume_up, onVolumeUp),
+                            ]),
+                      ],
+                    ),
+                  )));
+        });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (onKeyPressed != null) return _buildRemote();
+    return Draggable(
 '''
 
 # (файл, было, стало)
@@ -116,36 +159,23 @@ REPLACEMENTS = [
     (INPUT_SERVICE,
      '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n',
      DPAD_FUNC + '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n'),
-    # экранный пульт (07.12.2026, просьба владельца): второй ряд ◀ ▲ ▼ ▶ ОК в плавающей панели
-    # «Назад/Домой/Недавние», которую RustDesk показывает при подключении к Android (ПК и телефон)
+    # экранный пульт (07.12.2026, просьба владельца «прям имитацией пульта»): крестовина + ОК,
+    # Назад/Домой, громкость, Недавние, скрыть — вместо панели «Назад/Домой/Недавние» (ПК и телефон)
     (OVERLAY,
      '      this.onHidePressed,\n',
-     '      this.onHidePressed,\n      this.onKeyPressed,\n'),
+     '      this.onHidePressed,\n      this.onKeyPressed,\n      this.onVolumeUp,\n      this.onVolumeDown,\n'),
     (OVERLAY,
-     '  final VoidCallback? onHidePressed;\n\n',
-     '  final VoidCallback? onHidePressed;\n' + PAD_HELPER),
-    (OVERLAY,
-     '                    child: Row(\n'
-     '                      mainAxisAlignment: MainAxisAlignment.spaceAround,\n'
-     '                      children: [\n'
-     '                        IconButton(\n'
-     '                            color: Colors.white,\n'
-     '                            onPressed: onBackPressed,\n',
-     PAD_ROW +
-     '                      mainAxisAlignment: MainAxisAlignment.spaceAround,\n'
-     '                      children: [\n'
-     '                        IconButton(\n'
-     '                            color: Colors.white,\n'
-     '                            onPressed: onBackPressed,\n'),
-    (OVERLAY,
-     '                      ],\n                    ),\n                  )));\n',
-     '                      ],\n                    ),\n                  ]),\n                  )));\n'),
+     '  final VoidCallback? onHidePressed;\n\n  @override\n  Widget build(BuildContext context) {\n'
+     '    return Draggable(\n',
+     REMOTE_UI),
     ('flutter/lib/common.dart',
      '    const double overlayW = 200;\n    const double overlayH = 45;\n',
-     '    const double overlayW = 240;  // RustDeskAD: + remote pad row\n    const double overlayH = 100;\n'),
+     '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 280;\n'),
     ('flutter/lib/common.dart',
      '      onHidePressed: onHide,\n',
-     '      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'),
+     '      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'
+     '      onVolumeUp: session.inputModel.onMobileVolumeUp,\n'
+     '      onVolumeDown: session.inputModel.onMobileVolumeDown,\n'),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)

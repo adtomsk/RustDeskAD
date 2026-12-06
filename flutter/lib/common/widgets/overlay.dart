@@ -177,6 +177,8 @@ class DraggableMobileActions extends StatelessWidget {
       this.onHomePressed,
       this.onHidePressed,
       this.onKeyPressed,
+      this.onVolumeUp,
+      this.onVolumeDown,
       required this.position,
       required this.width,
       required this.height,
@@ -190,18 +192,72 @@ class DraggableMobileActions extends StatelessWidget {
   final VoidCallback? onHomePressed;
   final VoidCallback? onRecentPressed;
   final VoidCallback? onHidePressed;
-  // RustDeskAD (PR-40): remote-control pad for Android TV (arrows + OK -> D-pad on the TV side)
+  // RustDeskAD (PR-40): on-screen TV remote (D-pad + OK, back/home, volume) for Android peers
   final void Function(String key)? onKeyPressed;
+  final VoidCallback? onVolumeUp;
+  final VoidCallback? onVolumeDown;
 
-  Widget _padButton(String key, IconData icon) => IconButton(
+  Widget _remoteButton(IconData icon, VoidCallback? onPressed, {double size = 26}) => IconButton(
       color: Colors.white,
-      onPressed: () => onKeyPressed?.call(key),
+      onPressed: onPressed,
       splashRadius: kDesktopIconButtonSplashRadius,
       icon: Icon(icon),
-      iconSize: 24 * scale);
+      iconSize: size * scale);
+
+  Widget _dpad(String key, IconData icon) =>
+      _remoteButton(icon, () => onKeyPressed?.call(key), size: 34);
+
+  Widget _buildRemote() {
+    return Draggable(
+        position: position,
+        width: scale * width,
+        height: scale * height,
+        builder: (_, onPanUpdate) {
+          return GestureDetector(
+              onPanUpdate: onPanUpdate,
+              child: Card(
+                  color: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  child: Container(
+                    decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.6),
+                        borderRadius:
+                            BorderRadius.all(Radius.circular(30 * scale))),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.arrow_back, onBackPressed),
+                              _remoteButton(Icons.home, onHomePressed),
+                              _remoteButton(Icons.close, onHidePressed, size: 20),
+                            ]),
+                        _dpad('VK_UP', Icons.keyboard_arrow_up),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _dpad('VK_LEFT', Icons.keyboard_arrow_left),
+                              _dpad('VK_RETURN', Icons.radio_button_checked),
+                              _dpad('VK_RIGHT', Icons.keyboard_arrow_right),
+                            ]),
+                        _dpad('VK_DOWN', Icons.keyboard_arrow_down),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.volume_down, onVolumeDown),
+                              _remoteButton(Icons.more_horiz, onRecentPressed),
+                              _remoteButton(Icons.volume_up, onVolumeUp),
+                            ]),
+                      ],
+                    ),
+                  )));
+        });
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (onKeyPressed != null) return _buildRemote();
     return Draggable(
         position: position,
         width: scale * width,
@@ -217,21 +273,7 @@ class DraggableMobileActions extends StatelessWidget {
                         color: MyTheme.accent.withOpacity(0.4),
                         borderRadius:
                             BorderRadius.all(Radius.circular(15 * scale))),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                    if (onKeyPressed != null)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _padButton('VK_LEFT', Icons.keyboard_arrow_left),
-                          _padButton('VK_UP', Icons.keyboard_arrow_up),
-                          _padButton('VK_DOWN', Icons.keyboard_arrow_down),
-                          _padButton('VK_RIGHT', Icons.keyboard_arrow_right),
-                          _padButton('VK_RETURN', Icons.radio_button_checked),
-                        ],
-                      ),
-                    Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         IconButton(
@@ -266,7 +308,6 @@ class DraggableMobileActions extends StatelessWidget {
                             iconSize: 24 * scale),
                       ],
                     ),
-                  ]),
                   )));
         });
   }
