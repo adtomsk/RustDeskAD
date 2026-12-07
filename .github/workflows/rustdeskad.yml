@@ -33,5 +33,7 @@ jobs:
     secrets: inherit
     with:
       upload-artifact: true
-      upload-tag: "rustdeskad-1.5.3"
+      # версия 1.5.3.N: N — номер запуска (решение владельца 07.12.2026); каждая сборка — свой выпуск
+      upload-tag: "rustdeskad-1.5.3.${{ github.run_number }}"
+      ad-build: "${{ github.run_number }}"
       publish-update-metadata: false

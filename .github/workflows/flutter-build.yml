@@ -12,6 +12,9 @@ on:
       publish-update-metadata:
         type: boolean
         default: false
+      ad-build:  # RustDeskAD: номер сборки N для версии ${VERSION}.N
+        type: string
+        default: ""
 
 # NOTE: F-Droid builder script 'flutter/build_fdroid.sh' reads environment
 # variables from this workflow!
@@ -54,6 +57,7 @@ env:
   VCPKG_CMAKE_VERSION: "4.3.0"
   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836" # 2025.01.13, got "/opt/artifacts/vcpkg/vcpkg: No such file or directory" with latest version
   VERSION: "1.5.3"
+  AD_BUILD: "${{ inputs.ad-build }}"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
@@ -741,7 +745,9 @@ jobs:
               cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
               # build flutter
               pushd flutter
-              flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm64 --split-per-abi
+              AD_ARGS=()  # RustDeskAD: версия ${VERSION}.N, versionCode = код pubspec * 1000 + N
+              if [ -n "${AD_BUILD}" ]; then AD_ARGS=(--build-name "${VERSION}.${AD_BUILD}" --build-number "$(( $(sed -n 's/^version: .*+//p' pubspec.yaml) * 1000 + AD_BUILD ))"); fi
+              flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm64 --split-per-abi "${AD_ARGS[@]}"
               mv build/app/outputs/flutter-apk/app-arm64-v8a-${{ matrix.job.reltype }}.apk ../rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.apk
             ;;
             armv7-linux-androideabi)
@@ -750,7 +756,9 @@ jobs:
               cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so
               # build flutter
               pushd flutter
-              flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm --split-per-abi
+              AD_ARGS=()  # RustDeskAD: версия ${VERSION}.N, versionCode = код pubspec * 1000 + N
+              if [ -n "${AD_BUILD}" ]; then AD_ARGS=(--build-name "${VERSION}.${AD_BUILD}" --build-number "$(( $(sed -n 's/^version: .*+//p' pubspec.yaml) * 1000 + AD_BUILD ))"); fi
+              flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm --split-per-abi "${AD_ARGS[@]}"
               mv build/app/outputs/flutter-apk/app-armeabi-v7a-${{ matrix.job.reltype }}.apk ../rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.apk
             ;;
             x86_64-linux-android)

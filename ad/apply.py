@@ -178,6 +178,28 @@ REPLACEMENTS = [
      '      onVolumeDown: session.inputModel.onMobileVolumeDown,\n'),
 ]
 
+# Версия RustDeskAD (решение владельца 07.12.2026): версия upstream + 4-я цифра — номер нашей сборки,
+# 1.5.3.N (N = номер запуска workflow RustDeskAD). versionCode = код upstream из pubspec × 1000 + N —
+# растёт с каждой сборкой и при переходе на новый upstream. Выпуск — свой тег rustdeskad-1.5.3.N
+# (Obtainium видит каждую сборку как обновление). Без входа ad-build сборка как у upstream.
+WORKFLOW = '.github/workflows/flutter-build.yml'
+AD_ARGS = ('              AD_ARGS=()  # RustDeskAD: версия ${VERSION}.N, versionCode = код pubspec * 1000 + N\n'
+           '              if [ -n "${AD_BUILD}" ]; then AD_ARGS=(--build-name "${VERSION}.${AD_BUILD}" '
+           '--build-number "$(( $(sed -n \'s/^version: .*+//p\' pubspec.yaml) * 1000 + AD_BUILD ))"); fi\n')
+FLUTTER_APK = '              flutter build apk "--${{ matrix.job.reltype }}" --target-platform %s --split-per-abi'
+REPLACEMENTS += [
+    (WORKFLOW,
+     '      publish-update-metadata:\n        type: boolean\n        default: false\n',
+     '      publish-update-metadata:\n        type: boolean\n        default: false\n'
+     '      ad-build:  # RustDeskAD: номер сборки N для версии ${VERSION}.N\n        type: string\n        default: ""\n'),
+    (WORKFLOW,
+     '  VERSION: "1.5.3"\n',
+     '  VERSION: "1.5.3"\n  AD_BUILD: "${{ inputs.ad-build }}"\n'),
+] + [
+    (WORKFLOW, FLUTTER_APK % plat + '\n', AD_ARGS + FLUTTER_APK % plat + ' "${AD_ARGS[@]}"\n')
+    for plat in ('android-arm64', 'android-arm')
+]
+
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
 ASSET_TREES = ('flutter', 'res')
 # не копировать: каталоги, которых нет в репозитории upstream (flutter/web генерируется; веб-версию не собираем)
