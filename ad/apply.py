@@ -21,7 +21,7 @@ APP_LABEL = 'RustDeskAD'
 APPLICATION_ID = 'ru.adtomsk.rustdeskad'
 
 INPUT_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/InputService.kt'
-DPAD_FUNC = '''    // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
+DPAD_FUNC_V1 = '''    // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
     // передаются как кнопки пульта через GLOBAL_ACTION_DPAD_* (API 33+). Enter = «ОК».
     private fun tryHandleDpadKeyEvent(keyEvent: KeyEvent): Boolean {
         if (Build.VERSION.SDK_INT < 33) return false
@@ -48,6 +48,88 @@ DPAD_FUNC = '''    // RustDeskAD (PR-40): Android TV без сенсора — �
     }
 
 '''
+
+# Android TV ниже 13 (09.12.2026, спальня Dune Pro Vision 4K, Android 11): GLOBAL_ACTION_DPAD_* нет —
+# стрелки двигают фокус через специальные возможности, Enter нажимает выбранный элемент. Только на TV
+# (leanback / UI_MODE_TYPE_TELEVISION); в поле ввода и на телефонах — как upstream. API 33+ не меняется.
+DPAD_LT33_OLD = '        if (Build.VERSION.SDK_INT < 33) return false\n'
+DPAD_LT33_NEW = '        // RustDeskAD: API < 33 — tryHandleDpadByFocus (ниже, после вычисления code)\n'
+DPAD_LT33_CALL_OLD = '            else -> 0\n        } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode\n'
+DPAD_LT33_CALL_NEW = (DPAD_LT33_CALL_OLD +
+                      '        if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13\n'
+                      '            return tryHandleDpadByFocus(code, keyEvent.getDown() || keyEvent.getPress())\n'
+                      '        }\n')
+DPAD_FOCUS_FUNC = '''    // RustDeskAD (PR-40): Android TV ниже 13 (нет GLOBAL_ACTION_DPAD_*) — стрелки двигают фокус ввода
+    // через специальные возможности, Enter = нажатие выбранного элемента. Не TV и поле ввода — как upstream.
+    private val adIsTv: Boolean by lazy {
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun tryHandleDpadByFocus(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val direction = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> android.view.View.FOCUS_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> android.view.View.FOCUS_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> android.view.View.FOCUS_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> android.view.View.FOCUS_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> 0
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+            if (!isDown) return true
+            if (focused == null) {
+                adFirstFocusable(rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                return true
+            }
+            if (direction == 0) {
+                var node: AccessibilityNodeInfo? = focused
+                while (node != null && !node.isClickable) node = node.parent
+                (node ?: focused).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return true
+            }
+            val next = focused.focusSearch(direction)
+            if (next != null && next.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return true
+            var scroll: AccessibilityNodeInfo? = focused.parent
+            while (scroll != null && !scroll.isScrollable) scroll = scroll.parent
+            scroll?.performAction(
+                if (direction == android.view.View.FOCUS_DOWN || direction == android.view.View.FOCUS_RIGHT)
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        } catch (e: Exception) {
+            Log.d(logTag, "dpad by focus failed: $e")
+        }
+        return true
+    }
+
+    private fun adFirstFocusable(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 500) {
+            val node = queue.removeFirst()
+            seen++
+            if (node.isFocusable && node.isVisibleToUser) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
+'''
+# DPAD_FUNC_V1 — как в выпуске 1.5.3.7 (на ветке ad до 09.12.2026); DPAD_FUNC — текущая версия
+DPAD_FUNC = DPAD_FOCUS_FUNC + DPAD_FUNC_V1.replace(DPAD_LT33_OLD, DPAD_LT33_NEW, 1).replace(
+    DPAD_LT33_CALL_OLD, DPAD_LT33_CALL_NEW, 1)
+assert DPAD_LT33_OLD not in DPAD_FUNC and DPAD_LT33_CALL_NEW in DPAD_FUNC
+
+# Переходы со старых версий наших правок (на ветке ad они уже закоммичены): было → стало.
+# В отличие от REPLACEMENTS, отсутствие «было» не ошибка (чистый upstream или переход уже сделан).
+MIGRATIONS = [
+    (INPUT_SERVICE, DPAD_FUNC_V1, DPAD_FUNC),
+]
 
 OVERLAY = 'flutter/lib/common/widgets/overlay.dart'
 # экранный пульт: при подключении к Android плавающая панель «Назад/Домой/Недавние» заменяется пультом
@@ -200,6 +282,36 @@ REPLACEMENTS += [
     for plat in ('android-arm64', 'android-arm')
 ]
 
+# Звук по умолчанию выключен (решение владельца 09.12.2026: «нам по умолчанию звук не нужен»). Запись звука
+# экрана создаётся только после явного включения в приложении (локальная настройка ad-enable-audio = Y).
+# Причина: прошивка Dune Pro Vision 4K (Android 11) аварийно завершает процесс в AudioRecord.getMinBufferSize
+# (48 кГц, stereo, PCM_FLOAT) — upstream создаёт запись на Android 11+ независимо от настройки звука.
+AUDIO_HANDLE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AudioRecordHandle.kt'
+AUDIO_GATE_OLD = ('    fun createAudioRecorder(inVoiceCall: Boolean, mediaProjection: MediaProjection?): Boolean {\n'
+                  '        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {\n'
+                  '            return false\n'
+                  '        }\n')
+AUDIO_GATE_NEW = (AUDIO_GATE_OLD +
+                  '        // RustDeskAD: sound is off by default — capture only after an explicit toggle in the app\n'
+                  '        if (!inVoiceCall && FFI.getLocalOption("ad-enable-audio") != "Y") {\n'
+                  '            Log.d(logTag, "createAudioRecorder skipped: audio off (RustDeskAD default)")\n'
+                  '            return false\n'
+                  '        }\n')
+SERVER_MODEL = 'flutter/lib/models/server_model.dart'
+REPLACEMENTS += [
+    (AUDIO_HANDLE, AUDIO_GATE_OLD, AUDIO_GATE_NEW),
+    (SERVER_MODEL,
+     "      _audioOk = audioOption != 'N';\n",
+     "      // RustDeskAD: sound off by default, on only after an explicit toggle in the app\n"
+     "      _audioOk = audioOption != 'N' &&\n"
+     "          bind.mainGetLocalOption(key: 'ad-enable-audio') == 'Y';\n"
+     "      if (!_audioOk) bind.mainSetOption(key: kOptionEnableAudio, value: 'N');\n"),
+    (SERVER_MODEL,
+     "        key: kOptionEnableAudio, value: _audioOk ? defaultOptionYes : 'N');\n",
+     "        key: kOptionEnableAudio, value: _audioOk ? defaultOptionYes : 'N');\n"
+     "    bind.mainSetLocalOption(key: 'ad-enable-audio', value: _audioOk ? 'Y' : 'N');\n"),
+]
+
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
 ASSET_TREES = ('flutter', 'res')
 # не копировать: каталоги, которых нет в репозитории upstream (flutter/web генерируется; веб-версию не собираем)
@@ -228,7 +340,12 @@ def apply(root: Path, assets: Path, dry=False):
         raw = p.read_bytes().decode('utf-8')
         crlf = '\r\n' in raw
         text = raw.replace('\r\n', '\n')
+        before = text
+        for mrel, mold, mnew in MIGRATIONS:
+            if mrel == rel and mnew not in text and text.count(mold) == 1:
+                text = text.replace(mold, mnew)
         text, did = replace_once(text, old, new, rel)
+        did = did or text != before
         if did:
             changed.append(rel)
             if not dry:

@@ -209,7 +209,10 @@ class ServerModel with ChangeNotifier {
       bind.mainSetOption(key: kOptionEnableAudio, value: "N");
     } else {
       final audioOption = await bind.mainGetOption(key: kOptionEnableAudio);
-      _audioOk = audioOption != 'N';
+      // RustDeskAD: sound off by default, on only after an explicit toggle in the app
+      _audioOk = audioOption != 'N' &&
+          bind.mainGetLocalOption(key: 'ad-enable-audio') == 'Y';
+      if (!_audioOk) bind.mainSetOption(key: kOptionEnableAudio, value: 'N');
     }
 
     // Android file transfer is confined to app-specific storage. Files enter
@@ -309,6 +312,7 @@ class ServerModel with ChangeNotifier {
     _audioOk = !_audioOk;
     bind.mainSetOption(
         key: kOptionEnableAudio, value: _audioOk ? defaultOptionYes : 'N');
+    bind.mainSetLocalOption(key: 'ad-enable-audio', value: _audioOk ? 'Y' : 'N');
     notifyListeners();
   }
 

@@ -519,10 +519,70 @@ class InputService : AccessibilityService() {
         }
     }
 
+    // RustDeskAD (PR-40): Android TV ниже 13 (нет GLOBAL_ACTION_DPAD_*) — стрелки двигают фокус ввода
+    // через специальные возможности, Enter = нажатие выбранного элемента. Не TV и поле ввода — как upstream.
+    private val adIsTv: Boolean by lazy {
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun tryHandleDpadByFocus(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val direction = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> android.view.View.FOCUS_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> android.view.View.FOCUS_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> android.view.View.FOCUS_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> android.view.View.FOCUS_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> 0
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+            if (!isDown) return true
+            if (focused == null) {
+                adFirstFocusable(rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                return true
+            }
+            if (direction == 0) {
+                var node: AccessibilityNodeInfo? = focused
+                while (node != null && !node.isClickable) node = node.parent
+                (node ?: focused).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return true
+            }
+            val next = focused.focusSearch(direction)
+            if (next != null && next.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return true
+            var scroll: AccessibilityNodeInfo? = focused.parent
+            while (scroll != null && !scroll.isScrollable) scroll = scroll.parent
+            scroll?.performAction(
+                if (direction == android.view.View.FOCUS_DOWN || direction == android.view.View.FOCUS_RIGHT)
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        } catch (e: Exception) {
+            Log.d(logTag, "dpad by focus failed: $e")
+        }
+        return true
+    }
+
+    private fun adFirstFocusable(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 500) {
+            val node = queue.removeFirst()
+            seen++
+            if (node.isFocusable && node.isVisibleToUser) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
     // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
     // передаются как кнопки пульта через GLOBAL_ACTION_DPAD_* (API 33+). Enter = «ОК».
     private fun tryHandleDpadKeyEvent(keyEvent: KeyEvent): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
+        // RustDeskAD: API < 33 — tryHandleDpadByFocus (ниже, после вычисления code)
         val code = if (keyEvent.hasControlKey()) when (keyEvent.getControlKey()) {
             hbb.MessageOuterClass.ControlKey.UpArrow -> KeyEventAndroid.KEYCODE_DPAD_UP
             hbb.MessageOuterClass.ControlKey.DownArrow -> KeyEventAndroid.KEYCODE_DPAD_DOWN
@@ -531,6 +591,9 @@ class InputService : AccessibilityService() {
             hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER
             else -> 0
         } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13
+            return tryHandleDpadByFocus(code, keyEvent.getDown() || keyEvent.getPress())
+        }
         val action = when (code) {
             KeyEventAndroid.KEYCODE_DPAD_UP -> GLOBAL_ACTION_DPAD_UP
             KeyEventAndroid.KEYCODE_DPAD_DOWN -> GLOBAL_ACTION_DPAD_DOWN

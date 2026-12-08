@@ -18,6 +18,8 @@ DROP_MATRIX = (('build-RustDeskTempTopMostWindow', 'windows-11-arm'),
                ('build-rustdesk-android', 'x86_64-linux-android'))
 
 JOB_RE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
+TAG_RE = re.compile(r'^(\s+)tag_name: \$\{\{ env\.TAG_NAME \}\}\s*$')
+PIN = 'target_commitish: ${{ github.sha }}'
 
 
 class TrimError(Exception):
@@ -66,6 +68,27 @@ def drop_matrix_entry(body, marker, job):
     return out
 
 
+def pin_release_commit(text):
+    """#57: тег выпуска — на собранный коммит ветки ad, а не на голову ветки по умолчанию (master).
+
+    После каждой строки «tag_name: ${{ env.TAG_NAME }}» шага softprops/action-gh-release вставляет
+    «target_commitish: ${{ github.sha }}» с тем же отступом. Повторный запуск ничего не меняет.
+    """
+    lines = text.splitlines(keepends=True)
+    out, found = [], 0
+    for i, ln in enumerate(lines):
+        out.append(ln)
+        m = TAG_RE.match(ln)
+        if m:
+            found += 1
+            nxt = lines[i + 1] if i + 1 < len(lines) else ''
+            if nxt.strip() != PIN:
+                out.append(f'{m.group(1)}{PIN}\n')
+    if not found:
+        raise TrimError('нет шагов выпуска с tag_name: ${{ env.TAG_NAME }}')
+    return ''.join(out)
+
+
 def trim(text):
     lines = text.splitlines(keepends=True)
     head, jobs = split_jobs(lines)
@@ -86,13 +109,19 @@ def trim(text):
         for dep in (d.strip() for d in m.group(1).split(',')):
             if dep and dep not in KEEP_JOBS:
                 raise TrimError(f'оставшееся задание зависит от удалённого: {dep}')
-    return res, [n for n in names if n not in KEEP_JOBS]
+    return pin_release_commit(res), [n for n in names if n not in KEEP_JOBS]
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    pin_only = '--pin' in argv  # уже урезанный файл форка: только закрепить коммит выпуска
+    argv = [a for a in argv if a != '--pin']
     path = Path(argv[0] if argv else '.github/workflows/flutter-build.yml')
     try:
+        if pin_only:
+            path.write_text(pin_release_commit(path.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
+            print('выпуск закреплён на github.sha')
+            return 0
         res, removed = trim(path.read_text(encoding='utf-8'))
     except TrimError as e:
         print(f'STOP: {e}', file=sys.stderr)
