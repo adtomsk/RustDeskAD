@@ -47,6 +47,8 @@ class AndroidDocuments {
         throw StateError('Log directory setup did not complete');
       }
       if (ready) return true;
+      // RustDeskAD: do not ask for a log folder on service start (TV pickers are often unusable)
+      if (ready == false) return false;
       if (!await _confirmLogFolder()) return false;
       final selected = await gFFI
           .invokeMethodWithResult<bool>('document_require_log_folder');

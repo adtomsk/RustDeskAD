@@ -249,6 +249,13 @@ class DraggableMobileActions extends StatelessWidget {
                               _remoteButton(Icons.more_horiz, onRecentPressed),
                               _remoteButton(Icons.volume_up, onVolumeUp),
                             ]),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.fast_rewind, () => onKeyPressed?.call('VK_PRIOR')),
+                              _remoteButton(Icons.play_arrow, () => onKeyPressed?.call('VK_PAUSE')),
+                              _remoteButton(Icons.fast_forward, () => onKeyPressed?.call('VK_NEXT')),
+                            ]),
                       ],
                     ),
                   )));

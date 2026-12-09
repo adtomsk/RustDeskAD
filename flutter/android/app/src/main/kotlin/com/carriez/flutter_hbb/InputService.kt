@@ -519,6 +519,80 @@ class InputService : AccessibilityService() {
         }
     }
 
+    // RustDeskAD (PR-40, #104): медиакнопки — Pause / PageUp / PageDown управляющей стороны → пауза и
+    // перемотка активного плеера (в протоколе RustDesk нет медиаклавиш). Только TV, не в поле ввода.
+    private fun tryHandleMediaKey(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val media = when (code) {
+            KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE, KeyEventAndroid.KEYCODE_BREAK ->
+                KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+            KeyEventAndroid.KEYCODE_MEDIA_REWIND, KeyEventAndroid.KEYCODE_PAGE_UP ->
+                KeyEventAndroid.KEYCODE_MEDIA_REWIND
+            KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD, KeyEventAndroid.KEYCODE_PAGE_DOWN ->
+                KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+        } catch (e: Exception) {
+        }
+        if (isDown) {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))
+            Log.d(logTag, "media key $media")
+        }
+        return true
+    }
+
+    // RustDeskAD (PR-40, #110): Dune HD (Android < 13) — стрелки/Enter → Dune IP Control на этой же
+    // приставке (127.0.0.1:80, cmd=ir_code — как кнопки пульта). Включается сам, если порт отвечает как Dune.
+    @Volatile private var adDuneIp: Boolean? = null
+    private val adDuneExec by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    private fun adDuneGet(query: String): String? = try {
+        java.net.Socket().use { s ->
+            s.connect(java.net.InetSocketAddress("127.0.0.1", 80), 300)
+            s.soTimeout = 1500
+            s.getOutputStream().write("GET /cgi-bin/do?$query HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+            String(s.getInputStream().readBytes(), Charsets.UTF_8)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun tryHandleDpadByDuneIp(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv || adDuneIp == false) return false
+        val ir = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> "EA15BF00"
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> "E916BF00"
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> "E817BF00"
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> "E718BF00"
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> "EB14BF00"
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false  // поле ввода — как upstream
+        } catch (e: Exception) {
+        }
+        if (!isDown) return adDuneIp == true
+        adDuneExec.execute {
+            if (adDuneIp == null) {
+                adDuneIp = adDuneGet("cmd=status")?.contains("protocol_version") == true
+                Log.d(logTag, "Dune IP Control: $adDuneIp")
+            }
+            if (adDuneIp == true) {
+                val ok = adDuneGet("cmd=ir_code&ir_code=$ir")?.contains("value=\"ok\"") == true
+                Log.d(logTag, "dune ir $ir ok:$ok")
+            } else {
+                Handler(Looper.getMainLooper()).post { tryHandleDpadByFocus(code, true) }
+            }
+        }
+        return true
+    }
+
     // RustDeskAD (PR-40): Android TV ниже 13 (нет GLOBAL_ACTION_DPAD_*) — стрелки двигают фокус ввода
     // через специальные возможности, Enter = нажатие выбранного элемента. Не TV и поле ввода — как upstream.
     private val adIsTv: Boolean by lazy {
@@ -589,9 +663,14 @@ class InputService : AccessibilityService() {
             hbb.MessageOuterClass.ControlKey.LeftArrow -> KeyEventAndroid.KEYCODE_DPAD_LEFT
             hbb.MessageOuterClass.ControlKey.RightArrow -> KeyEventAndroid.KEYCODE_DPAD_RIGHT
             hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER
+            hbb.MessageOuterClass.ControlKey.Pause -> KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+            hbb.MessageOuterClass.ControlKey.PageUp -> KeyEventAndroid.KEYCODE_MEDIA_REWIND
+            hbb.MessageOuterClass.ControlKey.PageDown -> KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
             else -> 0
         } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        if (tryHandleMediaKey(code, keyEvent.getDown() || keyEvent.getPress())) return true  // RustDeskAD: медиакнопки
         if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13
+            if (tryHandleDpadByDuneIp(code, keyEvent.getDown() || keyEvent.getPress())) return true
             return tryHandleDpadByFocus(code, keyEvent.getDown() || keyEvent.getPress())
         }
         val action = when (code) {

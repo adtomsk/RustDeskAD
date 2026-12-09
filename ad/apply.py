@@ -120,16 +120,119 @@ DPAD_FOCUS_FUNC = '''    // RustDeskAD (PR-40): Android TV ниже 13 (нет G
     }
 
 '''
-# DPAD_FUNC_V1 — как в выпуске 1.5.3.7 (на ветке ad до 09.12.2026); DPAD_FUNC — текущая версия
-DPAD_FUNC = DPAD_FOCUS_FUNC + DPAD_FUNC_V1.replace(DPAD_LT33_OLD, DPAD_LT33_NEW, 1).replace(
+# DPAD_FUNC_V1 — как в выпуске 1.5.3.7 (на ветке ad до 09.12.2026); DPAD_FUNC_V2 — выпуск 1.5.3.8
+DPAD_FUNC_V2 = DPAD_FOCUS_FUNC + DPAD_FUNC_V1.replace(DPAD_LT33_OLD, DPAD_LT33_NEW, 1).replace(
     DPAD_LT33_CALL_OLD, DPAD_LT33_CALL_NEW, 1)
-assert DPAD_LT33_OLD not in DPAD_FUNC and DPAD_LT33_CALL_NEW in DPAD_FUNC
+assert DPAD_LT33_OLD not in DPAD_FUNC_V2 and DPAD_LT33_CALL_NEW in DPAD_FUNC_V2
+
+# Dune HD (09.12.2026, #110): оболочка Dune рисуется сама — в дереве доступности нет фокусируемых узлов,
+# фокус двигать нечем. У Dune есть IP Control (HTTP на порту 80 самой приставки): cmd=ir_code эмулирует
+# кнопку пульта (коды NEC 00 BF xx, dune-hd.com/support/ir, в обратном порядке байт). Режим включается
+# сам: только TV, только Android < 13, и только если 127.0.0.1:80 отвечает как Dune IP Control
+# (protocol_version). Иначе — прежняя ветка (фокус доступности). Android 13+ (зал) не затрагивается.
+# HTTP — через сокет: http-клиенты Android запрещают cleartext без настройки сети в манифесте.
+DUNE_IP_FUNC = '''    // RustDeskAD (PR-40, #110): Dune HD (Android < 13) — стрелки/Enter → Dune IP Control на этой же
+    // приставке (127.0.0.1:80, cmd=ir_code — как кнопки пульта). Включается сам, если порт отвечает как Dune.
+    @Volatile private var adDuneIp: Boolean? = null
+    private val adDuneExec by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    private fun adDuneGet(query: String): String? = try {
+        java.net.Socket().use { s ->
+            s.connect(java.net.InetSocketAddress("127.0.0.1", 80), 300)
+            s.soTimeout = 1500
+            s.getOutputStream().write("GET /cgi-bin/do?$query HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n".toByteArray())
+            String(s.getInputStream().readBytes(), Charsets.UTF_8)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun tryHandleDpadByDuneIp(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv || adDuneIp == false) return false
+        val ir = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> "EA15BF00"
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> "E916BF00"
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> "E817BF00"
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> "E718BF00"
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> "EB14BF00"
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false  // поле ввода — как upstream
+        } catch (e: Exception) {
+        }
+        if (!isDown) return adDuneIp == true
+        adDuneExec.execute {
+            if (adDuneIp == null) {
+                adDuneIp = adDuneGet("cmd=status")?.contains("protocol_version") == true
+                Log.d(logTag, "Dune IP Control: $adDuneIp")
+            }
+            if (adDuneIp == true) {
+                val ok = adDuneGet("cmd=ir_code&ir_code=$ir")?.contains("value=\\"ok\\"") == true
+                Log.d(logTag, "dune ir $ir ok:$ok")
+            } else {
+                Handler(Looper.getMainLooper()).post { tryHandleDpadByFocus(code, true) }
+            }
+        }
+        return true
+    }
+
+'''
+DPAD_DUNE_CALL_OLD = '            return tryHandleDpadByFocus(code, keyEvent.getDown() || keyEvent.getPress())\n'
+DPAD_DUNE_CALL_NEW = ('            if (tryHandleDpadByDuneIp(code, keyEvent.getDown() || keyEvent.getPress())) return true\n'
+                      + DPAD_DUNE_CALL_OLD)
+
+# Медиакнопки (09.12.2026, #104, выбор владельца для 1.5.3.9): в протоколе RustDesk нет медиаклавиш —
+# Pause / PageUp / PageDown управляющей стороны (и кнопки экранного пульта) → воспроизведение/пауза,
+# перемотка назад/вперёд активного плеера (AudioManager.dispatchMediaKeyEvent, без особых прав). Только TV;
+# в поле ввода — как upstream.
+MEDIA_FUNC = '''    // RustDeskAD (PR-40, #104): медиакнопки — Pause / PageUp / PageDown управляющей стороны → пауза и
+    // перемотка активного плеера (в протоколе RustDesk нет медиаклавиш). Только TV, не в поле ввода.
+    private fun tryHandleMediaKey(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val media = when (code) {
+            KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE, KeyEventAndroid.KEYCODE_BREAK ->
+                KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+            KeyEventAndroid.KEYCODE_MEDIA_REWIND, KeyEventAndroid.KEYCODE_PAGE_UP ->
+                KeyEventAndroid.KEYCODE_MEDIA_REWIND
+            KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD, KeyEventAndroid.KEYCODE_PAGE_DOWN ->
+                KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+        } catch (e: Exception) {
+        }
+        if (isDown) {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))
+            Log.d(logTag, "media key $media")
+        }
+        return true
+    }
+
+'''
+MEDIA_MAP_OLD = '            hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER\n'
+MEDIA_MAP_NEW = (MEDIA_MAP_OLD +
+                 '            hbb.MessageOuterClass.ControlKey.Pause -> KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE\n'
+                 '            hbb.MessageOuterClass.ControlKey.PageUp -> KeyEventAndroid.KEYCODE_MEDIA_REWIND\n'
+                 '            hbb.MessageOuterClass.ControlKey.PageDown -> KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD\n')
+MEDIA_CALL_OLD = '        if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13\n'
+MEDIA_CALL_NEW = ('        if (tryHandleMediaKey(code, keyEvent.getDown() || keyEvent.getPress())) return true'
+                  '  // RustDeskAD: медиакнопки\n' + MEDIA_CALL_OLD)
+DPAD_FUNC = MEDIA_FUNC + DUNE_IP_FUNC + DPAD_FUNC_V2.replace(DPAD_DUNE_CALL_OLD, DPAD_DUNE_CALL_NEW, 1).replace(
+    MEDIA_MAP_OLD, MEDIA_MAP_NEW, 1).replace(MEDIA_CALL_OLD, MEDIA_CALL_NEW, 1)
+assert DPAD_DUNE_CALL_NEW in DPAD_FUNC and MEDIA_MAP_NEW in DPAD_FUNC and MEDIA_CALL_NEW in DPAD_FUNC
 
 # Переходы со старых версий наших правок (на ветке ad они уже закоммичены): было → стало.
 # В отличие от REPLACEMENTS, отсутствие «было» не ошибка (чистый upstream или переход уже сделан).
 MIGRATIONS = [
     (INPUT_SERVICE, DPAD_FUNC_V1, DPAD_FUNC),
-]
+    (INPUT_SERVICE, DPAD_FUNC_V2, DPAD_FUNC),
+]  # экранный пульт и его высота — ниже, после REMOTE_UI
 
 OVERLAY = 'flutter/lib/common/widgets/overlay.dart'
 # экранный пульт: при подключении к Android плавающая панель «Назад/Домой/Недавние» заменяется пультом
@@ -202,6 +305,46 @@ REMOTE_UI = '''  final VoidCallback? onHidePressed;
     if (onKeyPressed != null) return _buildRemote();
     return Draggable(
 '''
+# REMOTE_UI_V1 — экранный пульт выпусков 1.5.3.7–1.5.3.8; REMOTE_UI — с рядом медиакнопок (#104, 1.5.3.9):
+# перемотка назад / пауза / вперёд → VK_PRIOR / VK_PAUSE / VK_NEXT (на приставке — tryHandleMediaKey)
+REMOTE_UI_V1 = REMOTE_UI
+REMOTE_VOLUME_ROW = '''                              _remoteButton(Icons.volume_up, onVolumeUp),
+                            ]),
+'''
+REMOTE_MEDIA_ROW = '''                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.fast_rewind, () => onKeyPressed?.call('VK_PRIOR')),
+                              _remoteButton(Icons.play_arrow, () => onKeyPressed?.call('VK_PAUSE')),
+                              _remoteButton(Icons.fast_forward, () => onKeyPressed?.call('VK_NEXT')),
+                            ]),
+'''
+assert REMOTE_UI_V1.count(REMOTE_VOLUME_ROW) == 1
+REMOTE_UI = REMOTE_UI_V1.replace(REMOTE_VOLUME_ROW, REMOTE_VOLUME_ROW + REMOTE_MEDIA_ROW)
+OVERLAY_SIZE_OLD = '    const double overlayW = 200;\n    const double overlayH = 45;\n'
+OVERLAY_SIZE_V1 = '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 280;\n'
+OVERLAY_SIZE = '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 325;\n'
+MIGRATIONS += [
+    (OVERLAY, REMOTE_UI_V1, REMOTE_UI),
+    ('flutter/lib/common.dart', OVERLAY_SIZE_V1, OVERLAY_SIZE),
+]
+
+# Запуск службы без вопроса о папке журналов (09.12.2026, #104, просьба владельца «чтоб не просила»):
+# upstream 1.5.3 при каждом запуске просит выбрать Android → media через системный проводник (SAF). На Dune
+# вместо DocumentsUI сторонний TV File Picker — выбор не принимается, каждый раз ошибка. Не спрашиваем:
+# уже выданная папка работает как раньше; без неё журналы только в logcat (файлы в папке приложения — позже).
+LOG_PROMPT_OLD = '      if (ready) return true;\n      if (!await _confirmLogFolder()) return false;\n'
+LOG_PROMPT_NEW = ('      if (ready) return true;\n'
+                  '      // RustDeskAD: do not ask for a log folder on service start (TV pickers are often unusable)\n'
+                  '      if (ready == false) return false;\n'
+                  '      if (!await _confirmLogFolder()) return false;\n')
+
+# Проверка обновлений на api.rustdesk.com выключена (#104): иначе клиент предлагает официальный RustDesk,
+# который заменил бы наши правки. Обновления — наши выпуски (Obtainium; для ПК — #111).
+UPDATE_CHECK_OLD = 'pub fn check_software_update() {\n    if is_custom_client() {\n'
+UPDATE_CHECK_NEW = ('pub fn check_software_update() {\n'
+                    '    // RustDeskAD: no update check against api.rustdesk.com (our releases only)\n'
+                    '    if true || is_custom_client() {\n')
 
 # (файл, было, стало)
 REPLACEMENTS = [
@@ -250,9 +393,7 @@ REPLACEMENTS = [
      '  final VoidCallback? onHidePressed;\n\n  @override\n  Widget build(BuildContext context) {\n'
      '    return Draggable(\n',
      REMOTE_UI),
-    ('flutter/lib/common.dart',
-     '    const double overlayW = 200;\n    const double overlayH = 45;\n',
-     '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 280;\n'),
+    ('flutter/lib/common.dart', OVERLAY_SIZE_OLD, OVERLAY_SIZE),
     ('flutter/lib/common.dart',
      '      onHidePressed: onHide,\n',
      '      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'
@@ -310,6 +451,11 @@ REPLACEMENTS += [
      "        key: kOptionEnableAudio, value: _audioOk ? defaultOptionYes : 'N');\n",
      "        key: kOptionEnableAudio, value: _audioOk ? defaultOptionYes : 'N');\n"
      "    bind.mainSetLocalOption(key: 'ad-enable-audio', value: _audioOk ? 'Y' : 'N');\n"),
+]
+
+REPLACEMENTS += [
+    ('flutter/lib/utils/android_documents.dart', LOG_PROMPT_OLD, LOG_PROMPT_NEW),
+    ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
