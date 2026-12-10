@@ -27,6 +27,13 @@
             <!-- https://developer.android.com/training/package-visibility/use-cases#open-urls-custom-tabs -->
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
+        <!-- RustDeskAD #104/#106: home apps for "Home" and the launcher check -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <package android:name="ru.adtomsk.tvhome" />
+        <package android:name="com.google.android.tvlauncher" />
     </queries>
 
     <application

@@ -256,6 +256,32 @@ RECENTS_HOOK_NEW = ('                    if (!AdInput.recents(this@InputService)
                     '                        performGlobalAction(GLOBAL_ACTION_RECENTS)\n'
                     '                    }\n'
                     '                    recentActionTask = null\n')
+# #104 (11.12.2026): «Домой» с пульта — домашнее приложение по умолчанию явным запуском (AdInput.home): прошивка
+# Dune отдаёт системный HOME оболочке Dune даже при выбранном Android TV Home. Не ТВ / нет единственного
+# лаунчера — как upstream (GLOBAL_ACTION_HOME).
+HOME_HOOK_OLD = ('                recentActionTask!!.cancel()\n'
+                 '                performGlobalAction(GLOBAL_ACTION_HOME)\n')
+HOME_HOOK_NEW = ('                recentActionTask!!.cancel()\n'
+                 '                if (!AdInput.home(this)) {  // RustDeskAD #104: default home app\n'
+                 '                    performGlobalAction(GLOBAL_ACTION_HOME)\n'
+                 '                }\n')
+# Видимость пакетов (Android 11+): лаунчеры (HOME) и Android TV Home — для AdInput.home / isLauncher
+MANIFEST_QUERIES_OLD = '    </queries>\n'
+MANIFEST_QUERIES_NEW = ('        <!-- RustDeskAD #104/#106: home apps for "Home" and the launcher check -->\n'
+                        '        <intent>\n'
+                        '            <action android:name="android.intent.action.MAIN" />\n'
+                        '            <category android:name="android.intent.category.HOME" />\n'
+                        '        </intent>\n'
+                        '        <package android:name="ru.adtomsk.tvhome" />\n'
+                        '        <package android:name="com.google.android.tvlauncher" />\n'
+                        '    </queries>\n')
+# #104 (11.12.2026): падения Java/Kotlin — в файл приложения Android/data/<пакет>/files/crash.log (AdCrash),
+# наружу ничего не отправляется
+MAIN_APP = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainApplication.kt'
+CRASH_HOOK_OLD = '        super.onCreate()\n        Log.d(TAG, "App start")\n'
+CRASH_HOOK_NEW = ('        super.onCreate()\n'
+                  '        AdCrash.install(this)  // RustDeskAD #104: crash log in the app files\n'
+                  '        Log.d(TAG, "App start")\n')
 MAIN_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt'
 STOP_HOOK_OLD = '                Log.d(logTag, "from rust:stop_capture")\n                stopCapture()\n'
 STOP_HOOK_NEW = STOP_HOOK_OLD + '                AdInput.stop()  // RustDeskAD #106: session over — helper and virtual mouse go away\n'
@@ -404,6 +430,69 @@ RELEASES_LINK_NEW = ('        child: loadLogo(),\n'
                      '          ),\n'
                      '        ),\n'
                      '      buildTip(context),\n')
+# #111 (11.12.2026, «кнопку проверить обновление и обновить … либо обнови сам, либо скачай»): рядом со ссылкой —
+# «Проверить обновление» (ad/assets: flutter/lib/desktop/widgets/rdad_update.dart). Только выпуски форка
+# (releases.atom, без api.github.com); «Обновить» — только по нажатию: скачать x86_64 exe, SHA-256 со страницы
+# выпуска, установка upstream-функцией update_to_verified (ключ rdad-update-me в main_set_common, запрос UAC);
+# иначе — страница выпуска. Номер сборки N — --dart-define=AD_BUILD в build.py.
+RELEASES_LINK_V1 = RELEASES_LINK_NEW
+RELEASES_LINK_NEW = ('        child: loadLogo(),\n'
+                     '      ),\n'
+                     '      if (isWindows)  // RustDeskAD: our releases page and update check (#111)\n'
+                     '        Align(\n'
+                     '          alignment: Alignment.center,\n'
+                     '          child: Wrap(spacing: 12, children: [\n'
+                     '            InkWell(\n'
+                     f"              onTap: () => launchUrl(Uri.parse('{RELEASES_URL}')),\n"
+                     '              child: Text(\n'
+                     "                'Новые версии RustDeskAD',\n"
+                     '                style: const TextStyle(\n'
+                     '                    fontSize: 12, decoration: TextDecoration.underline),\n'
+                     '              ),\n'
+                     '            ),\n'
+                     '            InkWell(\n'
+                     '              onTap: () => rdadCheckUpdate(),\n'
+                     '              child: Text(\n'
+                     "                'Проверить обновление',\n"
+                     '                style: const TextStyle(\n'
+                     '                    fontSize: 12, decoration: TextDecoration.underline),\n'
+                     '              ),\n'
+                     '            ),\n'
+                     '          ]),\n'
+                     '        ),\n'
+                     '      buildTip(context),\n')
+MIGRATIONS += [(DESKTOP_HOME, RELEASES_LINK_V1, RELEASES_LINK_NEW)]  # ссылка 10.12 -> ссылка + проверка
+RDAD_IMPORT_OLD = "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n"
+RDAD_IMPORT_NEW = RDAD_IMPORT_OLD + "import 'package:flutter_hbb/desktop/widgets/rdad_update.dart';  // RustDeskAD #111\n"
+BUILD_PY = 'build.py'
+BUILD_WIN_OLD = "    system2('flutter build windows --release')\n"
+BUILD_WIN_NEW = ("    # RustDeskAD #111: build number N for the update check\n"
+                 "    system2('flutter build windows --release --dart-define=AD_BUILD=' + os.environ.get('AD_BUILD', ''))\n")
+FLUTTER_FFI = 'src/flutter_ffi.rs'
+UPDATE_ME_OLD = '    if _key == "remove-downloader" {\n'
+UPDATE_ME_NEW = ('    // RustDeskAD #111: update from our fork releases: the exe was downloaded by rdad_update.dart; size and\n'
+                 '    // SHA-256 (from the release page) are checked again by update_to_verified, which runs "exe --update".\n'
+                 '    #[cfg(target_os = "windows")]\n'
+                 '    if _key == "rdad-update-me" {\n'
+                 '        let v: serde_json::Value = serde_json::from_str(&_value).unwrap_or_default();\n'
+                 '        let file = v["file"].as_str().unwrap_or_default().to_owned();\n'
+                 '        let sha256 = v["sha256"].as_str().unwrap_or_default().to_lowercase();\n'
+                 '        let res: hbb_common::ResultType<()> = (|| {\n'
+                 '            if !file.to_lowercase().ends_with(".exe") {\n'
+                 '                hbb_common::bail!("not an exe: {}", file);\n'
+                 '            }\n'
+                 '            if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {\n'
+                 '                hbb_common::bail!("bad sha256");\n'
+                 '            }\n'
+                 '            let size = std::fs::metadata(&file)?.len();\n'
+                 '            crate::platform::update_to_verified(&file, &sha256, size)\n'
+                 '        })();\n'
+                 '        if let Err(e) = res {\n'
+                 '            log::error!("RustDeskAD update failed: {}", e);\n'
+                 '            push_update_me_error(format!("RustDeskAD update: {}", e));\n'
+                 '        }\n'
+                 '    }\n'
+                 + UPDATE_ME_OLD)
 
 # (файл, было, стало)
 REPLACEMENTS = [
@@ -524,8 +613,14 @@ REPLACEMENTS += [
     ('flutter/lib/utils/android_documents.dart', LOG_PROMPT_OLD, LOG_PROMPT_NEW),
     ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
     (DESKTOP_HOME, RELEASES_LINK_OLD, RELEASES_LINK_NEW),
+    (DESKTOP_HOME, RDAD_IMPORT_OLD, RDAD_IMPORT_NEW),
+    (BUILD_PY, BUILD_WIN_OLD, BUILD_WIN_NEW),
+    (FLUTTER_FFI, UPDATE_ME_OLD, UPDATE_ME_NEW),
     (INPUT_SERVICE, MOUSE_HOOK_OLD, MOUSE_HOOK_NEW),
     (INPUT_SERVICE, RECENTS_HOOK_OLD, RECENTS_HOOK_NEW),
+    (INPUT_SERVICE, HOME_HOOK_OLD, HOME_HOOK_NEW),
+    (MAIN_APP, CRASH_HOOK_OLD, CRASH_HOOK_NEW),
+    ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_QUERIES_OLD, MANIFEST_QUERIES_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]
 

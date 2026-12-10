@@ -13,6 +13,7 @@ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+import 'package:flutter_hbb/desktop/widgets/rdad_update.dart';  // RustDeskAD #111
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -89,17 +90,27 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         alignment: Alignment.center,
         child: loadLogo(),
       ),
-      if (isWindows)  // RustDeskAD: link to our releases page
+      if (isWindows)  // RustDeskAD: our releases page and update check (#111)
         Align(
           alignment: Alignment.center,
-          child: InkWell(
-            onTap: () => launchUrl(Uri.parse('https://github.com/adtomsk/RustDeskAD/releases')),
-            child: Text(
-              'Новые версии RustDeskAD',
-              style: const TextStyle(
-                  fontSize: 12, decoration: TextDecoration.underline),
+          child: Wrap(spacing: 12, children: [
+            InkWell(
+              onTap: () => launchUrl(Uri.parse('https://github.com/adtomsk/RustDeskAD/releases')),
+              child: Text(
+                'Новые версии RustDeskAD',
+                style: const TextStyle(
+                    fontSize: 12, decoration: TextDecoration.underline),
+              ),
             ),
-          ),
+            InkWell(
+              onTap: () => rdadCheckUpdate(),
+              child: Text(
+                'Проверить обновление',
+                style: const TextStyle(
+                    fontSize: 12, decoration: TextDecoration.underline),
+              ),
+            ),
+          ]),
         ),
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),

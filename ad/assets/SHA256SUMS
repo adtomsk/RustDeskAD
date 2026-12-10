@@ -1,7 +1,8 @@
 99d3d42a464de8897dc0cff0a4a8863bd5a628471028afc87be0c0f6de8fb951  ./README.txt
 02bc8a4f11d0615fdcfebaf0e98d578e4c3b3cd78c714d77f4e00c8dd0656741  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdAdb.java
+6935dbb486656466b1ddb0fe37ef8ca848013663d7dd809efd451dbf11ec164d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdCrash.java
 8d4169474aec1dcae609a84c62fad733ac1858f7984ac561e9758ea36c127819  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdHelper.java
-ab1d7891273ac95ac1bca59d2db885e9b8fce23ea45a162797f4ebdefd8b128d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdInput.java
+c8cf5d08ec2525fac2af7199005ce0f7f422fbef78d3ebc0243d99ef29b69f5d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdInput.java
 177301f49a52f4f7431841289da5f3ebcbc7e58d67c1cf546be6ca614974a373  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdPair.java
 843798e77021454c845daac1d873b33f4548015299ea40865a3bfb306783407d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdTls.java
 e8200c4fc8e07fda81e7f093c1ee85f99dcf2fe8697bcf2b28404b80892748f9  ./flutter/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
@@ -31,6 +32,7 @@ b004f5cd2ccd6cdb83b290cba300797e8a4c4ffcf237caccfbc3489c3c2e86b9  ./flutter/andr
 24e4fbcc40131893a5e313330417816b458755bde058d7ca138a8890a87f8023  ./flutter/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
 6d52355a79e2b5c9c4d4fe61bb2a26a2684dda20e3aad658d21e9cbadd1e1a90  ./flutter/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
 2d6c54be965bcb0301998f295d764d8769805c7189cf023765f6518a2e28e8ea  ./flutter/android/app/src/main/res/mipmap-xxxhdpi/tv_banner.png
+af048bdb6312e34116b02974ec85510de0eae78680ac57e15e0218ef624bc2f8  ./flutter/lib/desktop/widgets/rdad_update.dart
 da6a013d218721d3f89599daee45138e3f050fce6b8f269dbe9a65abd07bd2e5  ./flutter/macos/Runner/AppIcon.icns
 ffe82a396241596622a7f24df2149db6e695d4784f3a01ffd05219dad0e66e38  ./flutter/web/icons/Icon-192.png
 c9ea2b2d3cfda38739c6cbbd1e55dc1b9048de96670cdbe2cedd91ade59699a2  ./flutter/web/icons/Icon-512.png

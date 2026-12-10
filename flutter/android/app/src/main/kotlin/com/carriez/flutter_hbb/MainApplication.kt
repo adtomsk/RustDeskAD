@@ -16,6 +16,7 @@ class MainApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AdCrash.install(this)  // RustDeskAD #104: crash log in the app files
         Log.d(TAG, "App start")
         FFI.onAppStart(applicationContext)
     }

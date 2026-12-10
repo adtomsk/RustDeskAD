@@ -155,7 +155,11 @@ public final class AdInput {
                     return true;
                 }
                 if (buttons == 4) {  // remote: Home (tap) / Recents (hold) — Google TV: recents = double HOME
-                    queue.offer(SystemClock.uptimeMillis() - middleDownAt >= RECENTS_HOLD_MS ? "r" : "k 3");
+                    if (SystemClock.uptimeMillis() - middleDownAt >= RECENTS_HOLD_MS) {
+                        queue.offer("r");
+                    } else if (!home(s)) {
+                        queue.offer("k 3");
+                    }
                     return true;
                 }
                 return false;
@@ -164,6 +168,38 @@ public final class AdInput {
                 return true;
             default:
                 return false;
+        }
+    }
+
+    private static final String TV_HOME_PKG = "ru.adtomsk.tvhome";  // our "Android TV Home" (opens tvlauncher)
+    private static final String TV_LAUNCHER_PKG = "com.google.android.tvlauncher";
+    private static final String DUNE_SHELL_PKG = "com.dunehd.app";
+
+    /**
+     * #104 "Home" on TV: 1) our Android TV Home app if installed (the same target as Button Remapper in the
+     * bedroom); 2) if the system default home is the Dune shell (the Dune firmware keeps it default even
+     * when Android TV is chosen) — Android TV launcher; 3) otherwise false: the caller keeps the HOME key /
+     * GLOBAL_ACTION_HOME (other boxes unchanged).
+     */
+    public static boolean home(Context c) {
+        if (!isTv(c)) return false;
+        try {
+            PackageManager pm = c.getPackageManager();
+            Intent i = pm.getLeanbackLaunchIntentForPackage(TV_HOME_PKG);
+            if (i == null) {
+                ResolveInfo ri = pm.resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                        PackageManager.MATCH_DEFAULT_ONLY);
+                String def = ri != null && ri.activityInfo != null ? ri.activityInfo.packageName : "";
+                if (!DUNE_SHELL_PKG.equals(def)) return false;
+                i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(TV_LAUNCHER_PKG);
+                if (pm.resolveActivity(i, 0) == null) return false;
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            c.startActivity(i);
+            return true;
+        } catch (Throwable t) {
+            Log.d(TAG, "home: " + t);
+            return false;
         }
     }
 

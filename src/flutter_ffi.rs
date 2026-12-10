@@ -2997,6 +2997,28 @@ pub fn main_set_common(_key: String, _value: String) {
         }
     }
 
+    // RustDeskAD #111: update from our fork releases: the exe was downloaded by rdad_update.dart; size and
+    // SHA-256 (from the release page) are checked again by update_to_verified, which runs "exe --update".
+    #[cfg(target_os = "windows")]
+    if _key == "rdad-update-me" {
+        let v: serde_json::Value = serde_json::from_str(&_value).unwrap_or_default();
+        let file = v["file"].as_str().unwrap_or_default().to_owned();
+        let sha256 = v["sha256"].as_str().unwrap_or_default().to_lowercase();
+        let res: hbb_common::ResultType<()> = (|| {
+            if !file.to_lowercase().ends_with(".exe") {
+                hbb_common::bail!("not an exe: {}", file);
+            }
+            if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+                hbb_common::bail!("bad sha256");
+            }
+            let size = std::fs::metadata(&file)?.len();
+            crate::platform::update_to_verified(&file, &sha256, size)
+        })();
+        if let Err(e) = res {
+            log::error!("RustDeskAD update failed: {}", e);
+            push_update_me_error(format!("RustDeskAD update: {}", e));
+        }
+    }
     if _key == "remove-downloader" {
         crate::hbbs_http::downloader::remove(&_value);
     } else if _key == "cancel-downloader" {

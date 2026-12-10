@@ -202,7 +202,9 @@ class InputService : AccessibilityService() {
         if (mask == WHEEL_BUTTON_UP) {
             if (recentActionTask != null) {
                 recentActionTask!!.cancel()
-                performGlobalAction(GLOBAL_ACTION_HOME)
+                if (!AdInput.home(this)) {  // RustDeskAD #104: default home app
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
             }
             return
         }
