@@ -224,15 +224,41 @@ MEDIA_MAP_NEW = (MEDIA_MAP_OLD +
 MEDIA_CALL_OLD = '        if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13\n'
 MEDIA_CALL_NEW = ('        if (tryHandleMediaKey(code, keyEvent.getDown() || keyEvent.getPress())) return true'
                   '  // RustDeskAD: медиакнопки\n' + MEDIA_CALL_OLD)
-DPAD_FUNC = MEDIA_FUNC + DUNE_IP_FUNC + DPAD_FUNC_V2.replace(DPAD_DUNE_CALL_OLD, DPAD_DUNE_CALL_NEW, 1).replace(
+# DPAD_FUNC_V3 — выпуск 1.5.3.9 и ветка ad-next до 11.12.2026 (медиакнопки только dispatchMediaKeyEvent)
+DPAD_FUNC_V3 = MEDIA_FUNC + DUNE_IP_FUNC + DPAD_FUNC_V2.replace(DPAD_DUNE_CALL_OLD, DPAD_DUNE_CALL_NEW, 1).replace(
     MEDIA_MAP_OLD, MEDIA_MAP_NEW, 1).replace(MEDIA_CALL_OLD, MEDIA_CALL_NEW, 1)
-assert DPAD_DUNE_CALL_NEW in DPAD_FUNC and MEDIA_MAP_NEW in DPAD_FUNC and MEDIA_CALL_NEW in DPAD_FUNC
+assert DPAD_DUNE_CALL_NEW in DPAD_FUNC_V3 and MEDIA_MAP_NEW in DPAD_FUNC_V3 and MEDIA_CALL_NEW in DPAD_FUNC_V3
+# #106 (11.12.2026): медиакнопки — сначала настоящее нажатие через помощника AdHelper (MX Player и др. без
+# медиасессии), иначе как раньше — AudioManager.dispatchMediaKeyEvent
+MEDIA_DISPATCH_OLD = ('            val am = getSystemService(AUDIO_SERVICE) as AudioManager\n'
+                      '            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))\n'
+                      '            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))\n')
+MEDIA_DISPATCH_NEW = ('            if (!AdInput.key(this, media)) {  // RustDeskAD #106: real key via helper\n'
+                      '                val am = getSystemService(AUDIO_SERVICE) as AudioManager\n'
+                      '                am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))\n'
+                      '                am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))\n'
+                      '            }\n')
+assert DPAD_FUNC_V3.count(MEDIA_DISPATCH_OLD) == 1
+DPAD_FUNC = DPAD_FUNC_V3.replace(MEDIA_DISPATCH_OLD, MEDIA_DISPATCH_NEW)
+
+# #106 (11.12.2026): аэромышь — мышь управляющей стороны на Android TV → виртуальная UHID-мышь помощника
+# AdHelper (ad/assets: AdHelper.java, AdAdb.java, AdInput.java); помощник запускается сам (su или ADB на
+# себя). Нет помощника — AdInput.onMouse возвращает false и работает прежний путь upstream, без сообщений.
+MOUSE_HOOK_OLD = '    fun onMouseInput(mask: Int, _x: Int, _y: Int) {\n'
+MOUSE_HOOK_NEW = (MOUSE_HOOK_OLD +
+                  '        if (AdInput.onMouse(this, mask, _x, _y, SCREEN_INFO.scale)) {  // RustDeskAD #106: air mouse\n'
+                  '            return\n'
+                  '        }\n')
+MAIN_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt'
+STOP_HOOK_OLD = '                Log.d(logTag, "from rust:stop_capture")\n                stopCapture()\n'
+STOP_HOOK_NEW = STOP_HOOK_OLD + '                AdInput.stop()  // RustDeskAD #106: session over — helper and virtual mouse go away\n'
 
 # Переходы со старых версий наших правок (на ветке ad они уже закоммичены): было → стало.
 # В отличие от REPLACEMENTS, отсутствие «было» не ошибка (чистый upstream или переход уже сделан).
 MIGRATIONS = [
     (INPUT_SERVICE, DPAD_FUNC_V1, DPAD_FUNC),
     (INPUT_SERVICE, DPAD_FUNC_V2, DPAD_FUNC),
+    (INPUT_SERVICE, DPAD_FUNC_V3, DPAD_FUNC),
 ]  # экранный пульт и его высота — ниже, после REMOTE_UI
 
 OVERLAY = 'flutter/lib/common/widgets/overlay.dart'
@@ -491,6 +517,8 @@ REPLACEMENTS += [
     ('flutter/lib/utils/android_documents.dart', LOG_PROMPT_OLD, LOG_PROMPT_NEW),
     ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
     (DESKTOP_HOME, RELEASES_LINK_OLD, RELEASES_LINK_NEW),
+    (INPUT_SERVICE, MOUSE_HOOK_OLD, MOUSE_HOOK_NEW),
+    (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)

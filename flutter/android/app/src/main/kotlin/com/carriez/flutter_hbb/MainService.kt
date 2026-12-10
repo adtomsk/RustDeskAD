@@ -169,6 +169,7 @@ class MainService : Service() {
             "stop_capture" -> {
                 Log.d(logTag, "from rust:stop_capture")
                 stopCapture()
+                AdInput.stop()  // RustDeskAD #106: session over — helper and virtual mouse go away
             }
             "half_scale" -> {
                 val halfScale = arg1.toBoolean()

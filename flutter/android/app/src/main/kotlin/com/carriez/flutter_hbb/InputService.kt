@@ -122,6 +122,9 @@ class InputService : AccessibilityService() {
      */
     @RequiresApi(Build.VERSION_CODES.N)
     fun onMouseInput(mask: Int, _x: Int, _y: Int) {
+        if (AdInput.onMouse(this, mask, _x, _y, SCREEN_INFO.scale)) {  // RustDeskAD #106: air mouse
+            return
+        }
         val x = max(0, _x)
         val y = max(0, _y)
 
@@ -541,9 +544,11 @@ class InputService : AccessibilityService() {
         } catch (e: Exception) {
         }
         if (isDown) {
-            val am = getSystemService(AUDIO_SERVICE) as AudioManager
-            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))
-            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))
+            if (!AdInput.key(this, media)) {  // RustDeskAD #106: real key via helper
+                val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))
+                am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))
+            }
             Log.d(logTag, "media key $media")
         }
         return true
