@@ -28,8 +28,11 @@ public final class AdCrash {
 
     public static void install(Context c) {
         final Context app = c.getApplicationContext();
-        // #106: debugging left on by a session that ended in a crash — turn it back off at app start
-        Thread r = new Thread(() -> AdInput.restoreAdb(app), "RustDeskAD-adb-restore");
+        // #106: debugging / own keyboard left on by a session that ended in a crash — back at app start
+        Thread r = new Thread(() -> {
+            AdInput.restoreAdb(app);
+            AdInput.restoreIme(app);
+        }, "RustDeskAD-adb-restore");
         r.setDaemon(true);
         r.start();
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();

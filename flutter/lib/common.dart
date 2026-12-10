@@ -984,7 +984,7 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
     final scale = s < 0.85 ? 0.85 : s;
     final session = ffi ?? gFFI;
     const double overlayW = 180;  // RustDeskAD: on-screen TV remote
-    const double overlayH = 360;
+    const double overlayH = 405;
     computeOverlayPosition() {
       final screenW = MediaQuery.of(context).size.width;
       final screenH = MediaQuery.of(context).size.height;

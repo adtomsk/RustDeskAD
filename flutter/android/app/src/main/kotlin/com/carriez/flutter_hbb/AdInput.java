@@ -121,18 +121,13 @@ public final class AdInput {
      * non-ASCII text) — the caller keeps the upstream path.
      */
     public static boolean keyEvent(Context c, int code, int meta, boolean down, boolean press, String text) {
-        if (!isTv(c) || mode(c) == MODE_A11Y) return false;
+        if (!isTv(c)) return false;
+        boolean typed = text != null && !text.isEmpty();
+        // own keyboard (AdIme) is current and a text field is focused: any text, Cyrillic too
+        if (typed && AdIme.connected()) return (!down && !press) || AdIme.commit(text);
+        if (mode(c) == MODE_A11Y) return imeKey(code, meta, down || press);
         if (code == 41 && (meta & 0x1000) != 0 && (meta & 0x02) != 0) {  // Ctrl+Alt+M: mouse off / on
-            if (down || press) {
-                mouseOff = !mouseOff;
-                if (mouseOff) {
-                    queue.offer("b 0");
-                } else {
-                    queue.offer("h");  // re-park: the position is unknown after the touch path
-                    lastX = lastY = -1;
-                }
-                Log.d(TAG, "virtual mouse " + (mouseOff ? "off" : "on"));
-            }
+            if (down || press) setMouse(mouseOff);
             return true;
         }
         if (code == 24 || code == 25 || code == 164 || code == 26) return false;  // volume, mute, power: upstream
@@ -141,11 +136,31 @@ public final class AdInput {
         if (!hasText && code <= 0) return false;
         if (!ready && c instanceof AccessibilityService) watchScreen((AccessibilityService) c);
         ensure(c);
-        if (!ready || !keysOk) return false;
+        if (!ready || !keysOk) return !hasText && imeKey(code, meta, down || press);
         if (!down && !press) return true;  // up: the press was already sent whole
         if (hasText) return queue.offer("t " + hexOf(text));
         if (isModifier(code)) return true;  // Shift/Ctrl/Alt/Meta alone: carried as meta of the next key
         return queue.offer("k " + code + " " + meta);
+    }
+
+    /** Key into the focused field through the own keyboard when there is no helper. false = not ours. */
+    private static boolean imeKey(int code, int meta, boolean pressed) {
+        if (code <= 0 || isModifier(code) || code == 24 || code == 25 || code == 164 || code == 26) return false;
+        if (!AdIme.connected()) return false;
+        return !pressed || AdIme.key(code, meta);
+    }
+
+    /** Virtual mouse on/off (remote's "Мышь" toggle or Ctrl+Alt+M). Off = upstream touch path. */
+    static void setMouse(boolean on) {
+        if (on == !mouseOff) return;
+        mouseOff = !on;
+        if (mouseOff) {
+            queue.offer("b 0");
+        } else {
+            queue.offer("h");  // re-park: the position is unknown after the touch path
+            lastX = lastY = -1;
+        }
+        Log.d(TAG, "virtual mouse " + (mouseOff ? "off" : "on"));
     }
 
     static boolean ascii(String s) {
@@ -172,8 +187,14 @@ public final class AdInput {
      */
     public static boolean onMouse(AccessibilityService s, int mask, int x, int y, int scale) {
         if (!isTv(s)) return false;
-        if ((mask & 7) == 2 && (mask >> 3) == 16) {  // #106: "forward" button up = input method chosen, x = mode
-            setMode(s, x);
+        if ((mask & 7) == 2 && (mask >> 3) == 16) {  // #106: "forward" button up = command from the remote:
+            if (x == MOUSE_OFF || x == MOUSE_ON) {     // x 100/101 = "Мышь" toggle, x 0..3 = input method
+                setMouse(x == MOUSE_ON);
+            } else if (x == KBD_OFF || x == KBD_ON) {  // x 102/103 = "Клавиатура" toggle
+                setKeyboard(s, x == KBD_ON);
+            } else {
+                setMode(s, x);
+            }
             return true;
         }
         if (mode(s) == MODE_A11Y || mouseOff) return false;
@@ -288,6 +309,7 @@ public final class AdInput {
     // ---- input method (#106): chosen in the remote's list, kept in the app's preferences ----
 
     public static final int MODE_AUTO = 0, MODE_SU = 1, MODE_ADB = 2, MODE_A11Y = 3;
+    static final int MOUSE_OFF = 100, MOUSE_ON = 101, KBD_OFF = 102, KBD_ON = 103;
     private static final String PREFS = "rustdeskad_input", PREF_MODE = "mode";
     private static volatile int mode = -1;
 
@@ -310,7 +332,7 @@ public final class AdInput {
         } catch (Throwable ignored) {
         }
         Log.d(TAG, "input method: " + m);
-        stop();  // the next input starts the helper the new way (or not at all for accessibility)
+        stopHelper();  // the next input starts the helper the new way (or not at all for accessibility)
         lastFail = 0;
     }
 
@@ -337,13 +359,26 @@ public final class AdInput {
             avail.append(",3");
             int rec = su ? MODE_SU : adb ? MODE_ADB : MODE_A11Y;
             return "{\"v\":1,\"avail\":[" + avail + "],\"rec\":" + rec + ",\"mode\":" + mode(c)
-                    + ",\"via\":\"" + via() + "\"}";
+                    + ",\"via\":\"" + via() + "\",\"mouse\":" + (mouseOff ? 0 : 1)
+                    + ",\"kbd\":" + (imeIsDefault(c) ? 1 : 0) + ",\"kbdOk\":" + (canToggleAdb(c) || su ? 1 : 0)
+                    + ",\"t\":" + SystemClock.uptimeMillis() + "}";  // per connection: the remote's toggles reset
         } catch (Throwable t) {
             return "";
         }
     }
 
+    /** Session over: helper, virtual mouse, debugging and the own keyboard go back. */
     public static void stop() {
+        final Context c = appCtx;
+        if (c != null) {
+            Thread t = new Thread(() -> restoreIme(c), "RustDeskAD-ime-restore");
+            t.setDaemon(true);
+            t.start();
+        }
+        stopHelper();
+    }
+
+    private static void stopHelper() {
         synchronized (AdInput.class) {
             ready = false;
             queue.clear();
@@ -454,6 +489,112 @@ public final class AdInput {
         } catch (Throwable t) {
             Log.d(TAG, "restore adb: " + t);
         }
+    }
+
+    // ---- own keyboard (#106, owner 11.12: "клавиатуру сразу"): the remote's "Клавиатура" toggle makes AdIme
+    // the current keyboard for the session; the previous one is kept in prefs and comes back at the end of
+    // the session or at the next app start (AdCrash). Needs WRITE_SECURE_SETTINGS or su ("ime set").
+    private static final String PREF_IME_PREV = "ime_prev";
+    private static final Pattern IME_ID = Pattern.compile("[A-Za-z0-9._]+/[A-Za-z0-9._$]+");
+
+    static String imeId(Context c) {
+        return new android.content.ComponentName(c, AdIme.class).flattenToShortString();
+    }
+
+    static boolean imeIsDefault(Context c) {
+        try {
+            return imeId(c).equals(Settings.Secure.getString(c.getContentResolver(),
+                    Settings.Secure.DEFAULT_INPUT_METHOD));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static void setKeyboard(Context c, final boolean on) {
+        final Context app = c.getApplicationContext();
+        appCtx = app;
+        Thread t = new Thread(() -> {
+            if (on) {
+                imeOn(app);
+            } else {
+                restoreIme(app);
+            }
+        }, "RustDeskAD-ime");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void imeOn(Context c) {
+        try {
+            String id = imeId(c);
+            String cur = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (cur != null && !cur.isEmpty() && !cur.equals(id) && !p.contains(PREF_IME_PREV)) {
+                p.edit().putString(PREF_IME_PREV, cur).commit();
+            }
+            if (canToggleAdb(c)) {
+                String en = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
+                if (!imeListed(en, id)) {
+                    Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS,
+                            en == null || en.isEmpty() ? id : en + ":" + id);
+                }
+                Settings.Secure.putString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, id);
+            } else {
+                suIme(id, true);
+            }
+            Log.d(TAG, "keyboard: own " + imeIsDefault(c));
+        } catch (Throwable t) {
+            Log.d(TAG, "keyboard on: " + t);
+        }
+    }
+
+    static boolean imeListed(String enabled, String id) {
+        if (enabled == null) return false;
+        for (String e : enabled.split(":")) {
+            int semi = e.indexOf(';');
+            if ((semi < 0 ? e : e.substring(0, semi)).equals(id)) return true;
+        }
+        return false;
+    }
+
+    /** The keyboard that was current before ours comes back (end of session, toggle off, app start). */
+    static void restoreIme(Context c) {
+        try {
+            android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String prev = p.getString(PREF_IME_PREV, null);
+            if (prev == null) return;
+            if (imeIsDefault(c) && IME_ID.matcher(prev).matches()) {
+                if (canToggleAdb(c)) {
+                    Settings.Secure.putString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, prev);
+                } else if (!suIme(prev, false)) {
+                    return;  // keep the mark: retried at the next app start
+                }
+            }
+            p.edit().remove(PREF_IME_PREV).commit();
+            Log.d(TAG, "keyboard restored: " + prev);
+        } catch (Throwable t) {
+            Log.d(TAG, "keyboard restore: " + t);
+        }
+    }
+
+    /** "ime enable/set" as root (boxes without WRITE_SECURE_SETTINGS). Ids are checked, no shell input. */
+    private static boolean suIme(String id, boolean enable) throws IOException, InterruptedException {
+        if (!IME_ID.matcher(id).matches()) return false;
+        String su = null;
+        for (String p : SU_PATHS) {
+            if (new File(p).exists()) {
+                su = p;
+                break;
+            }
+        }
+        if (su == null) return false;
+        String cmd = (enable ? "ime enable " + id + " && " : "") + "ime set " + id;
+        Process pr = new ProcessBuilder(su, "-c", cmd).redirectErrorStream(true).start();
+        if (!pr.waitFor(20, TimeUnit.SECONDS)) {
+            pr.destroy();
+            return false;
+        }
+        return pr.exitValue() == 0;
     }
 
     /** Wireless debugging on (Android 11+, Wi-Fi; first time on a network the TV asks to allow it). */

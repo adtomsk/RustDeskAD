@@ -205,6 +205,66 @@ class DraggableMobileActions extends StatelessWidget {
   static final ValueNotifier<int> _inputMode = ValueNotifier<int>(-1);
   static const List<String> _inputNames = ['Авто', 'Root', 'ADB', 'Спецвозможности'];
 
+  static final ValueNotifier<int> _mouseOn = ValueNotifier<int>(-1);
+  static String _mouseFor = '';  // choice belongs to this connection (describe has its uptime)
+
+  Widget _mouseToggle() {
+    int infoMouse = 1;
+    try {
+      infoMouse = (jsonDecode(inputInfo ?? '') as Map<String, dynamic>)['mouse'] as int? ?? 1;
+    } catch (_) {}
+    return ValueListenableBuilder<int>(
+        valueListenable: _mouseOn,
+        builder: (_, chosen, __) {
+          final on = (chosen >= 0 && _mouseFor == inputInfo ? chosen : infoMouse) == 1;
+          return IconButton(
+              tooltip: on ? 'Мышь включена (нажать — касания)' : 'Касания (нажать — мышь)',
+              color: on ? Colors.lightGreenAccent : Colors.grey,
+              splashRadius: kDesktopIconButtonSplashRadius,
+              iconSize: 22 * scale,
+              icon: Icon(on ? Icons.mouse : Icons.touch_app),
+              onPressed: () {
+                _mouseFor = inputInfo ?? '';
+                _mouseOn.value = on ? 0 : 1;
+                onInputMode?.call(on ? 100 : 101);
+              });
+        });
+  }
+
+  static final ValueNotifier<int> _kbdOn = ValueNotifier<int>(-1);
+  static String _kbdFor = '';
+
+  Widget _kbdToggle() {
+    Map<String, dynamic> info = {};
+    try {
+      info = jsonDecode(inputInfo ?? '') as Map<String, dynamic>;
+    } catch (_) {}
+    final ok = (info['kbdOk'] as int? ?? 0) == 1;
+    final infoKbd = info['kbd'] as int? ?? 0;
+    return ValueListenableBuilder<int>(
+        valueListenable: _kbdOn,
+        builder: (_, chosen, __) {
+          final on = ok && (chosen >= 0 && _kbdFor == inputInfo ? chosen : infoKbd) == 1;
+          return IconButton(
+              tooltip: !ok
+                  ? 'Клавиатура RustDeskAD недоступна (нет прав)'
+                  : on
+                      ? 'Клавиатура RustDeskAD: текст на любом языке (нажать — прежняя)'
+                      : 'Прежняя клавиатура (нажать — RustDeskAD, кириллица)',
+              color: on ? Colors.lightGreenAccent : Colors.grey,
+              splashRadius: kDesktopIconButtonSplashRadius,
+              iconSize: 22 * scale,
+              icon: Icon(on ? Icons.keyboard : Icons.keyboard_hide),
+              onPressed: !ok
+                  ? null
+                  : () {
+                      _kbdFor = inputInfo ?? '';
+                      _kbdOn.value = on ? 0 : 1;
+                      onInputMode?.call(on ? 102 : 103);
+                    });
+        });
+  }
+
   Widget _inputMenu() {
     Map<String, dynamic> info = {};
     try {
@@ -301,6 +361,10 @@ class DraggableMobileActions extends StatelessWidget {
                               _remoteButton(Icons.fast_forward, () => onKeyPressed?.call('VK_NEXT')),
                             ]),
                         if (inputInfo != null && inputInfo!.isNotEmpty) _inputMenu(),
+                        if (inputInfo != null && inputInfo!.isNotEmpty)
+                          Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [_mouseToggle(), _kbdToggle()]),
                       ],
                     ),
                   )));

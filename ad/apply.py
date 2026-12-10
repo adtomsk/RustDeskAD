@@ -294,6 +294,22 @@ MANIFEST_WSS_NEW = (MANIFEST_WSS_OLD +
                     '    <!-- RustDeskAD #106: debugging on for the session only (granted by adb once) -->\n'
                     '    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"\n'
                     '        tools:ignore="ProtectedPermissions" />\n')
+# #106 (11.12.2026, владелец: «тумблер клавиатуры сразу добавь, и сразу клавиатуру»): своя клавиатура AdIme
+# (без экранной части) — текст с клавиатуры управляющей стороны на любом языке; описание — res/xml/rdad_ime.xml
+MANIFEST_IME_OLD = '        <service\n            android:name=".FloatingWindowService"\n'
+MANIFEST_IME_NEW = ('        <!-- RustDeskAD #106: own keyboard for text from the remote (any language) -->\n'
+                    '        <service\n'
+                    '            android:name=".AdIme"\n'
+                    '            android:exported="true"\n'
+                    '            android:label="RustDeskAD"\n'
+                    '            android:permission="android.permission.BIND_INPUT_METHOD">\n'
+                    '            <intent-filter>\n'
+                    '                <action android:name="android.view.InputMethod" />\n'
+                    '            </intent-filter>\n'
+                    '            <meta-data\n'
+                    '                android:name="android.view.im"\n'
+                    '                android:resource="@xml/rdad_ime" />\n'
+                    '        </service>\n\n' + MANIFEST_IME_OLD)
 # #106 (11.12.2026, сборка 19 на спальне Dune): R8 выкинул AdHelper — его запускает только app_process по имени
 # класса (ClassNotFoundException и через su, и через adb); держим класс и main
 PROGUARD = 'flutter/android/app/proguard-rules'
@@ -491,6 +507,88 @@ MIGRATIONS += [
     ('flutter/lib/common.dart', OVERLAY_SIZE_V2, OVERLAY_SIZE),
     (OVERLAY, OVERLAY_CTOR_V1, OVERLAY_CTOR),
     ('flutter/lib/common.dart', COMMON_ARGS_V1, COMMON_ARGS),
+]
+# #106 (11.12.2026, владелец: «мышь надо вынести на кнопку… тумблер в пульте»): рядом со списком способов —
+# тумблер «Мышь» (зелёная мышь = виртуальная мышь, серая рука = касания upstream). Уходит тем же каналом,
+# x = 100 выключить / 101 включить (AdInput.setMouse; Ctrl+Alt+M делает то же); начальное состояние —
+# поле "mouse" из AdInput.describe. Там же тумблер «Клавиатура»: x = 102 прежняя / 103 своя AdIme (кириллица),
+# поля "kbd" (своя сейчас) и "kbdOk" (есть WRITE_SECURE_SETTINGS или su); после сеанса — прежняя клавиатура.
+REMOTE_UI_V3 = REMOTE_UI
+REMOTE_MOUSE_ANCHOR = '  Widget _inputMenu() {\n'
+REMOTE_MOUSE_FIELDS = '''  static final ValueNotifier<int> _mouseOn = ValueNotifier<int>(-1);
+  static String _mouseFor = '';  // choice belongs to this connection (describe has its uptime)
+
+  Widget _mouseToggle() {
+    int infoMouse = 1;
+    try {
+      infoMouse = (jsonDecode(inputInfo ?? '') as Map<String, dynamic>)['mouse'] as int? ?? 1;
+    } catch (_) {}
+    return ValueListenableBuilder<int>(
+        valueListenable: _mouseOn,
+        builder: (_, chosen, __) {
+          final on = (chosen >= 0 && _mouseFor == inputInfo ? chosen : infoMouse) == 1;
+          return IconButton(
+              tooltip: on ? 'Мышь включена (нажать — касания)' : 'Касания (нажать — мышь)',
+              color: on ? Colors.lightGreenAccent : Colors.grey,
+              splashRadius: kDesktopIconButtonSplashRadius,
+              iconSize: 22 * scale,
+              icon: Icon(on ? Icons.mouse : Icons.touch_app),
+              onPressed: () {
+                _mouseFor = inputInfo ?? '';
+                _mouseOn.value = on ? 0 : 1;
+                onInputMode?.call(on ? 100 : 101);
+              });
+        });
+  }
+
+  static final ValueNotifier<int> _kbdOn = ValueNotifier<int>(-1);
+  static String _kbdFor = '';
+
+  Widget _kbdToggle() {
+    Map<String, dynamic> info = {};
+    try {
+      info = jsonDecode(inputInfo ?? '') as Map<String, dynamic>;
+    } catch (_) {}
+    final ok = (info['kbdOk'] as int? ?? 0) == 1;
+    final infoKbd = info['kbd'] as int? ?? 0;
+    return ValueListenableBuilder<int>(
+        valueListenable: _kbdOn,
+        builder: (_, chosen, __) {
+          final on = ok && (chosen >= 0 && _kbdFor == inputInfo ? chosen : infoKbd) == 1;
+          return IconButton(
+              tooltip: !ok
+                  ? 'Клавиатура RustDeskAD недоступна (нет прав)'
+                  : on
+                      ? 'Клавиатура RustDeskAD: текст на любом языке (нажать — прежняя)'
+                      : 'Прежняя клавиатура (нажать — RustDeskAD, кириллица)',
+              color: on ? Colors.lightGreenAccent : Colors.grey,
+              splashRadius: kDesktopIconButtonSplashRadius,
+              iconSize: 22 * scale,
+              icon: Icon(on ? Icons.keyboard : Icons.keyboard_hide),
+              onPressed: !ok
+                  ? null
+                  : () {
+                      _kbdFor = inputInfo ?? '';
+                      _kbdOn.value = on ? 0 : 1;
+                      onInputMode?.call(on ? 102 : 103);
+                    });
+        });
+  }
+
+'''
+REMOTE_MENU_ROW_V2 = REMOTE_MENU_ROW + '''                        if (inputInfo != null && inputInfo!.isNotEmpty)
+                          Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [_mouseToggle(), _kbdToggle()]),
+'''
+assert REMOTE_UI_V3.count(REMOTE_MOUSE_ANCHOR) == 1 and REMOTE_UI_V3.count(REMOTE_MENU_ROW) == 1
+REMOTE_UI = REMOTE_UI_V3.replace(REMOTE_MOUSE_ANCHOR, REMOTE_MOUSE_FIELDS + REMOTE_MOUSE_ANCHOR).replace(
+    REMOTE_MENU_ROW, REMOTE_MENU_ROW_V2)
+OVERLAY_SIZE_V3 = OVERLAY_SIZE
+OVERLAY_SIZE = '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 405;\n'
+MIGRATIONS += [
+    (OVERLAY, REMOTE_UI_V3, REMOTE_UI),
+    ('flutter/lib/common.dart', OVERLAY_SIZE_V3, OVERLAY_SIZE),
 ]
 # Rust: способы ввода приставки в platform_additions (на Android upstream их не заполняет)
 CONN_RS = 'src/server/connection.rs'
@@ -741,6 +839,7 @@ REPLACEMENTS += [
     (MAIN_APP, CRASH_HOOK_OLD, CRASH_HOOK_NEW),
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_QUERIES_OLD, MANIFEST_QUERIES_NEW),
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_WSS_OLD, MANIFEST_WSS_NEW),
+    ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_IME_OLD, MANIFEST_IME_NEW),
     (PROGUARD, PROGUARD_OLD, PROGUARD_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]

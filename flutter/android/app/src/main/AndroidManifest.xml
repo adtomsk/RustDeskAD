@@ -113,6 +113,20 @@
                 android:value="@string/foreground_service_special_use_subtype" />
         </service>
 
+        <!-- RustDeskAD #106: own keyboard for text from the remote (any language) -->
+        <service
+            android:name=".AdIme"
+            android:exported="true"
+            android:label="RustDeskAD"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/rdad_ime" />
+        </service>
+
         <service
             android:name=".FloatingWindowService"
             android:enabled="true" />
