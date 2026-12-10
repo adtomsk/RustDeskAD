@@ -983,8 +983,8 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
   makeMobileActions(BuildContext context, double s) {
     final scale = s < 0.85 ? 0.85 : s;
     final session = ffi ?? gFFI;
-    const double overlayW = 200;
-    const double overlayH = 45;
+    const double overlayW = 180;  // RustDeskAD: on-screen TV remote
+    const double overlayH = 325;
     computeOverlayPosition() {
       final screenW = MediaQuery.of(context).size.width;
       final screenH = MediaQuery.of(context).size.height;
@@ -1007,6 +1007,9 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       onHomePressed: session.inputModel.onMobileHome,
       onRecentPressed: session.inputModel.onMobileApps,
       onHidePressed: onHide,
+      onKeyPressed: (k) => session.inputModel.inputKey(k),
+      onVolumeUp: session.inputModel.onMobileVolumeUp,
+      onVolumeDown: session.inputModel.onMobileVolumeDown,
     );
   }
 

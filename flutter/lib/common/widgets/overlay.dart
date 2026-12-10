@@ -176,6 +176,9 @@ class DraggableMobileActions extends StatelessWidget {
       this.onRecentPressed,
       this.onHomePressed,
       this.onHidePressed,
+      this.onKeyPressed,
+      this.onVolumeUp,
+      this.onVolumeDown,
       required this.position,
       required this.width,
       required this.height,
@@ -189,9 +192,79 @@ class DraggableMobileActions extends StatelessWidget {
   final VoidCallback? onHomePressed;
   final VoidCallback? onRecentPressed;
   final VoidCallback? onHidePressed;
+  // RustDeskAD (PR-40): on-screen TV remote (D-pad + OK, back/home, volume) for Android peers
+  final void Function(String key)? onKeyPressed;
+  final VoidCallback? onVolumeUp;
+  final VoidCallback? onVolumeDown;
+
+  Widget _remoteButton(IconData icon, VoidCallback? onPressed, {double size = 26}) => IconButton(
+      color: Colors.white,
+      onPressed: onPressed,
+      splashRadius: kDesktopIconButtonSplashRadius,
+      icon: Icon(icon),
+      iconSize: size * scale);
+
+  Widget _dpad(String key, IconData icon) =>
+      _remoteButton(icon, () => onKeyPressed?.call(key), size: 34);
+
+  Widget _buildRemote() {
+    return Draggable(
+        position: position,
+        width: scale * width,
+        height: scale * height,
+        builder: (_, onPanUpdate) {
+          return GestureDetector(
+              onPanUpdate: onPanUpdate,
+              child: Card(
+                  color: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  child: Container(
+                    decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.6),
+                        borderRadius:
+                            BorderRadius.all(Radius.circular(30 * scale))),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.arrow_back, onBackPressed),
+                              _remoteButton(Icons.home, onHomePressed),
+                              _remoteButton(Icons.close, onHidePressed, size: 20),
+                            ]),
+                        _dpad('VK_UP', Icons.keyboard_arrow_up),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _dpad('VK_LEFT', Icons.keyboard_arrow_left),
+                              _dpad('VK_RETURN', Icons.radio_button_checked),
+                              _dpad('VK_RIGHT', Icons.keyboard_arrow_right),
+                            ]),
+                        _dpad('VK_DOWN', Icons.keyboard_arrow_down),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.volume_down, onVolumeDown),
+                              _remoteButton(Icons.more_horiz, onRecentPressed),
+                              _remoteButton(Icons.volume_up, onVolumeUp),
+                            ]),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _remoteButton(Icons.fast_rewind, () => onKeyPressed?.call('VK_PRIOR')),
+                              _remoteButton(Icons.play_arrow, () => onKeyPressed?.call('VK_PAUSE')),
+                              _remoteButton(Icons.fast_forward, () => onKeyPressed?.call('VK_NEXT')),
+                            ]),
+                      ],
+                    ),
+                  )));
+        });
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (onKeyPressed != null) return _buildRemote();
     return Draggable(
         position: position,
         width: scale * width,

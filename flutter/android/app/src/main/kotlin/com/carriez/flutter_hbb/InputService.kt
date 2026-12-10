@@ -446,6 +446,9 @@ class InputService : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.N)
     fun onKeyEvent(data: ByteArray) {
         val keyEvent = KeyEvent.parseFrom(data)
+        if (tryHandleDpadKeyEvent(keyEvent)) {  // RustDeskAD: стрелки/Enter как пульт
+            return
+        }
         val keyboardMode = keyEvent.getMode()
 
         var textToCommit: String? = null
@@ -517,6 +520,174 @@ class InputService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    // RustDeskAD (PR-40, #104): медиакнопки — Pause / PageUp / PageDown управляющей стороны → пауза и
+    // перемотка активного плеера (в протоколе RustDesk нет медиаклавиш). Только TV, не в поле ввода.
+    private fun tryHandleMediaKey(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val media = when (code) {
+            KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE, KeyEventAndroid.KEYCODE_BREAK ->
+                KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+            KeyEventAndroid.KEYCODE_MEDIA_REWIND, KeyEventAndroid.KEYCODE_PAGE_UP ->
+                KeyEventAndroid.KEYCODE_MEDIA_REWIND
+            KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD, KeyEventAndroid.KEYCODE_PAGE_DOWN ->
+                KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+        } catch (e: Exception) {
+        }
+        if (isDown) {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, media))
+            am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))
+            Log.d(logTag, "media key $media")
+        }
+        return true
+    }
+
+    // RustDeskAD (PR-40, #110): Dune HD (Android < 13) — стрелки/Enter → Dune IP Control на этой же
+    // приставке (127.0.0.1:80, cmd=ir_code — как кнопки пульта). Включается сам, если порт отвечает как Dune.
+    @Volatile private var adDuneIp: Boolean? = null
+    private val adDuneExec by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    private fun adDuneGet(query: String): String? = try {
+        java.net.Socket().use { s ->
+            s.connect(java.net.InetSocketAddress("127.0.0.1", 80), 300)
+            s.soTimeout = 1500
+            s.getOutputStream().write("GET /cgi-bin/do?$query HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+            String(s.getInputStream().readBytes(), Charsets.UTF_8)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun tryHandleDpadByDuneIp(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv || adDuneIp == false) return false
+        val ir = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> "EA15BF00"
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> "E916BF00"
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> "E817BF00"
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> "E718BF00"
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> "EB14BF00"
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false  // поле ввода — как upstream
+        } catch (e: Exception) {
+        }
+        if (!isDown) return adDuneIp == true
+        adDuneExec.execute {
+            if (adDuneIp == null) {
+                adDuneIp = adDuneGet("cmd=status")?.contains("protocol_version") == true
+                Log.d(logTag, "Dune IP Control: $adDuneIp")
+            }
+            if (adDuneIp == true) {
+                val ok = adDuneGet("cmd=ir_code&ir_code=$ir")?.contains("value=\"ok\"") == true
+                Log.d(logTag, "dune ir $ir ok:$ok")
+            } else {
+                Handler(Looper.getMainLooper()).post { tryHandleDpadByFocus(code, true) }
+            }
+        }
+        return true
+    }
+
+    // RustDeskAD (PR-40): Android TV ниже 13 (нет GLOBAL_ACTION_DPAD_*) — стрелки двигают фокус ввода
+    // через специальные возможности, Enter = нажатие выбранного элемента. Не TV и поле ввода — как upstream.
+    private val adIsTv: Boolean by lazy {
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun tryHandleDpadByFocus(code: Int, isDown: Boolean): Boolean {
+        if (!adIsTv) return false
+        val direction = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> android.view.View.FOCUS_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> android.view.View.FOCUS_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> android.view.View.FOCUS_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> android.view.View.FOCUS_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> 0
+            else -> return false
+        }
+        try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return false
+            if (!isDown) return true
+            if (focused == null) {
+                adFirstFocusable(rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                return true
+            }
+            if (direction == 0) {
+                var node: AccessibilityNodeInfo? = focused
+                while (node != null && !node.isClickable) node = node.parent
+                (node ?: focused).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return true
+            }
+            val next = focused.focusSearch(direction)
+            if (next != null && next.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return true
+            var scroll: AccessibilityNodeInfo? = focused.parent
+            while (scroll != null && !scroll.isScrollable) scroll = scroll.parent
+            scroll?.performAction(
+                if (direction == android.view.View.FOCUS_DOWN || direction == android.view.View.FOCUS_RIGHT)
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        } catch (e: Exception) {
+            Log.d(logTag, "dpad by focus failed: $e")
+        }
+        return true
+    }
+
+    private fun adFirstFocusable(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 500) {
+            val node = queue.removeFirst()
+            seen++
+            if (node.isFocusable && node.isVisibleToUser) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
+    // RustDeskAD (PR-40): Android TV без сенсора — стрелки и Enter с клавиатуры управляющей стороны
+    // передаются как кнопки пульта через GLOBAL_ACTION_DPAD_* (API 33+). Enter = «ОК».
+    private fun tryHandleDpadKeyEvent(keyEvent: KeyEvent): Boolean {
+        // RustDeskAD: API < 33 — tryHandleDpadByFocus (ниже, после вычисления code)
+        val code = if (keyEvent.hasControlKey()) when (keyEvent.getControlKey()) {
+            hbb.MessageOuterClass.ControlKey.UpArrow -> KeyEventAndroid.KEYCODE_DPAD_UP
+            hbb.MessageOuterClass.ControlKey.DownArrow -> KeyEventAndroid.KEYCODE_DPAD_DOWN
+            hbb.MessageOuterClass.ControlKey.LeftArrow -> KeyEventAndroid.KEYCODE_DPAD_LEFT
+            hbb.MessageOuterClass.ControlKey.RightArrow -> KeyEventAndroid.KEYCODE_DPAD_RIGHT
+            hbb.MessageOuterClass.ControlKey.Return -> KeyEventAndroid.KEYCODE_ENTER
+            hbb.MessageOuterClass.ControlKey.Pause -> KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+            hbb.MessageOuterClass.ControlKey.PageUp -> KeyEventAndroid.KEYCODE_MEDIA_REWIND
+            hbb.MessageOuterClass.ControlKey.PageDown -> KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
+            else -> 0
+        } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        if (tryHandleMediaKey(code, keyEvent.getDown() || keyEvent.getPress())) return true  // RustDeskAD: медиакнопки
+        if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13
+            if (tryHandleDpadByDuneIp(code, keyEvent.getDown() || keyEvent.getPress())) return true
+            return tryHandleDpadByFocus(code, keyEvent.getDown() || keyEvent.getPress())
+        }
+        val action = when (code) {
+            KeyEventAndroid.KEYCODE_DPAD_UP -> GLOBAL_ACTION_DPAD_UP
+            KeyEventAndroid.KEYCODE_DPAD_DOWN -> GLOBAL_ACTION_DPAD_DOWN
+            KeyEventAndroid.KEYCODE_DPAD_LEFT -> GLOBAL_ACTION_DPAD_LEFT
+            KeyEventAndroid.KEYCODE_DPAD_RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
+            KeyEventAndroid.KEYCODE_DPAD_CENTER, KeyEventAndroid.KEYCODE_ENTER -> GLOBAL_ACTION_DPAD_CENTER
+            else -> return false
+        }
+        if (keyEvent.getDown() || keyEvent.getPress()) {
+            performGlobalAction(action)
+        }
+        return true
     }
 
     private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {

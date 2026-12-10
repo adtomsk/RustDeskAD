@@ -58,6 +58,11 @@ class AudioRecordHandle(private var context: Context, private var isVideoStart: 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return false
         }
+        // RustDeskAD: sound is off by default — capture only after an explicit toggle in the app
+        if (!inVoiceCall && FFI.getLocalOption("ad-enable-audio") != "Y") {
+            Log.d(logTag, "createAudioRecorder skipped: audio off (RustDeskAD default)")
+            return false
+        }
         if (ActivityCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
