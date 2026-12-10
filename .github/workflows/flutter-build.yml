@@ -196,6 +196,27 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Provide unzip for flutter-action
+        # RustDeskAD: copied from upstream - some windows-2022 images lack unzip, which fails flutter-action's setup.sh.
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null; then exit 0; fi
+          mkdir -p "$RUNNER_TEMP/unzip-shim"
+          cat > "$RUNNER_TEMP/unzip-shim/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          dest=.; zip=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest=$2; shift 2 ;;
+              -*) shift ;;
+              *) zip=$1; shift ;;
+            esac
+          done
+          exec 7z x -y "-o$dest" "$zip" >/dev/null
+          SHIM
+          chmod +x "$RUNNER_TEMP/unzip-shim/unzip"
+          echo "$RUNNER_TEMP/unzip-shim" >> "$GITHUB_PATH"
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.

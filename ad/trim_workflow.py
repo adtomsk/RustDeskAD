@@ -124,6 +124,45 @@ def gate_releases(text):
     return ''.join(lines)
 
 
+UNZIP_STEP_NAME = 'Provide unzip for flutter-action'
+FLUTTER_INSTALL_WIN = '      - name: Install flutter\n        id: flutter\n'
+# Шаг из upstream (ветки e2e rustdesk, декабрь 2026; в выпуске 1.5.5 его ещё нет): в части образов
+# windows-2022 нет unzip, subosito/flutter-action «успешно» ничего не ставит за ~9 с, и следующий шаг
+# «Replace engine with rustdesk custom flutter engine» падает за 2 с (сборки ad-next №13, №14).
+UNZIP_STEP = '''      - name: Provide unzip for flutter-action
+        # RustDeskAD: copied from upstream - some windows-2022 images lack unzip, which fails flutter-action's setup.sh.
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null; then exit 0; fi
+          mkdir -p "$RUNNER_TEMP/unzip-shim"
+          cat > "$RUNNER_TEMP/unzip-shim/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          dest=.; zip=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest=$2; shift 2 ;;
+              -*) shift ;;
+              *) zip=$1; shift ;;
+            esac
+          done
+          exec 7z x -y "-o$dest" "$zip" >/dev/null
+          SHIM
+          chmod +x "$RUNNER_TEMP/unzip-shim/unzip"
+          echo "$RUNNER_TEMP/unzip-shim" >> "$GITHUB_PATH"
+
+'''
+
+
+def unzip_shim(text):
+    """Перед установкой Flutter в задании Windows — заглушка unzip через 7z (как в upstream). Шаг уже есть
+    (наш или upstream) — без изменений; нет якоря «Install flutter / id: flutter» — STOP."""
+    if UNZIP_STEP_NAME in text:
+        return text
+    if text.count(FLUTTER_INSTALL_WIN) != 1:
+        raise TrimError('нет единственного шага Install flutter (id: flutter) задания Windows')
+    return text.replace(FLUTTER_INSTALL_WIN, UNZIP_STEP + FLUTTER_INSTALL_WIN)
+
+
 def trim(text):
     lines = text.splitlines(keepends=True)
     head, jobs = split_jobs(lines)
@@ -144,7 +183,7 @@ def trim(text):
         for dep in (d.strip() for d in m.group(1).split(',')):
             if dep and dep not in KEEP_JOBS:
                 raise TrimError(f'оставшееся задание зависит от удалённого: {dep}')
-    return gate_releases(pin_release_commit(res)), [n for n in names if n not in KEEP_JOBS]
+    return unzip_shim(gate_releases(pin_release_commit(res))), [n for n in names if n not in KEEP_JOBS]
 
 
 def main(argv=None):
@@ -154,9 +193,9 @@ def main(argv=None):
     path = Path(argv[0] if argv else '.github/workflows/flutter-build.yml')
     try:
         if pin_only:
-            path.write_text(gate_releases(pin_release_commit(path.read_text(encoding='utf-8'))),
+            path.write_text(unzip_shim(gate_releases(pin_release_commit(path.read_text(encoding='utf-8')))),
                             encoding='utf-8', newline='\n')
-            print('выпуск закреплён на github.sha; шаги выпуска пропускаются при AD_RELEASE=no')
+            print('выпуск закреплён на github.sha; шаги выпуска пропускаются при AD_RELEASE=no; unzip для Windows')
             return 0
         res, removed = trim(path.read_text(encoding='utf-8'))
     except TrimError as e:
