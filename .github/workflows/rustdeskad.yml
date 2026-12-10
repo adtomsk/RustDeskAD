@@ -25,6 +25,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      build: ${{ steps.ver.outputs.build }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -36,7 +37,16 @@ jobs:
         run: |
           v=$(sed -n 's/^  VERSION: "\([0-9][0-9.]*\)"$/\1/p' .github/workflows/flutter-build.yml)
           [ "$(printf '%s\n' "$v" | grep -c .)" = 1 ] || { echo "STOP: VERSION не найден однозначно"; exit 1; }
+          # N — заново с 1 для каждой версии upstream (решение владельца 10.12.2026: после 1.5.3.9 — 1.5.5.1):
+          # наибольший N среди тегов rustdeskad-<версия>.N + 1. Сборки без выпуска тег не создают — получают
+          # тот же N, что будет у следующего выпуска.
+          tags=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/rustdeskad-${v}.*") \
+            || { echo "STOP: не прочитать теги"; exit 1; }
+          last=$(printf '%s\n' "$tags" | sed -n "s|.*refs/tags/rustdeskad-${v//./\\.}\.\([0-9][0-9]*\)$|\1|p" | sort -n | tail -n 1)
+          n=$(( ${last:-0} + 1 ))
+          echo "version=$v build=$n"
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "build=$n" >> "$GITHUB_OUTPUT"
 
   build:
     needs: [check]
@@ -44,8 +54,8 @@ jobs:
     secrets: inherit
     with:
       upload-artifact: true
-      # версия x.y.z.N: N — номер запуска (решение владельца 07.12.2026); выпуск — только из ветки ad
-      upload-tag: "rustdeskad-${{ needs.check.outputs.version }}.${{ github.run_number }}"
-      ad-build: "${{ github.run_number }}"
+      # версия x.y.z.N: N — номер сборки этой версии upstream (с 1); выпуск — только из ветки ad
+      upload-tag: "rustdeskad-${{ needs.check.outputs.version }}.${{ needs.check.outputs.build }}"
+      ad-build: "${{ needs.check.outputs.build }}"
       ad-release: "${{ github.ref_name == 'ad' && 'yes' || 'no' }}"
       publish-update-metadata: false
