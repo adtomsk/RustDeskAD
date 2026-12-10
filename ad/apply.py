@@ -10,6 +10,7 @@ API https://rd.3dkv.ru, логин НЕ вшивается; своё имя па
 Секретов не содержит: публичный ключ сервера — открытые данные.
 """
 import argparse
+import hashlib
 import shutil
 import sys
 from pathlib import Path
@@ -346,6 +347,31 @@ UPDATE_CHECK_NEW = ('pub fn check_software_update() {\n'
                     '    // RustDeskAD: no update check against api.rustdesk.com (our releases only)\n'
                     '    if true || is_custom_client() {\n')
 
+# Ссылка на страницу выпусков в Windows-версии (просьба владельца 10.12.2026: «ссылку на страницу загрузки
+# новых версий вставь в виндус версию»). Проверка обновлений rustdesk.com отключена (выше), встроенное
+# скачивание/установка upstream привязано к rustdesk/rustdesk — не используем (автообновление не согласовано).
+# Под логотипом главного окна — ссылка, открывает выпуски форка в браузере; только Windows.
+RELEASES_URL = 'https://github.com/adtomsk/RustDeskAD/releases'
+DESKTOP_HOME = 'flutter/lib/desktop/pages/desktop_home_page.dart'
+RELEASES_LINK_OLD = ('        child: loadLogo(),\n'
+                     '      ),\n'
+                     '      buildTip(context),\n')
+RELEASES_LINK_NEW = ('        child: loadLogo(),\n'
+                     '      ),\n'
+                     '      if (isWindows)  // RustDeskAD: link to our releases page\n'
+                     '        Align(\n'
+                     '          alignment: Alignment.center,\n'
+                     '          child: InkWell(\n'
+                     f"            onTap: () => launchUrl(Uri.parse('{RELEASES_URL}')),\n"
+                     '            child: Text(\n'
+                     "              'Новые версии RustDeskAD',\n"
+                     '              style: const TextStyle(\n'
+                     '                  fontSize: 12, decoration: TextDecoration.underline),\n'
+                     '            ),\n'
+                     '          ),\n'
+                     '        ),\n'
+                     '      buildTip(context),\n')
+
 # (файл, было, стало)
 REPLACEMENTS = [
     ('libs/hbb_common/src/config.rs',
@@ -464,6 +490,7 @@ REPLACEMENTS += [
 REPLACEMENTS += [
     ('flutter/lib/utils/android_documents.dart', LOG_PROMPT_OLD, LOG_PROMPT_NEW),
     ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
+    (DESKTOP_HOME, RELEASES_LINK_OLD, RELEASES_LINK_NEW),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)
@@ -485,7 +512,34 @@ def replace_once(text, old, new, where):
     return text.replace(old, new), True
 
 
+CRLF, LF = b'\r\n', b'\n'
+
+
+def check_asset_sums(assets: Path):
+    """10.12.2026: в .gitignore upstream есть «*png» — новые PNG молча не попадают в коммит форка, а без
+    исходного файла копировать нечего и --check проходил. Каждый файл из ad/assets/SHA256SUMS должен быть
+    на месте и совпадать по sha256; нет списка — STOP."""
+    sums = assets / 'SHA256SUMS'
+    if not sums.is_file():
+        raise ApplyError(f'нет {sums} — набор ресурсов не проверить')
+    bad = []
+    for line in sums.read_text(encoding='utf-8').splitlines():
+        if not line.strip():
+            continue
+        digest, name = line.split(None, 1)
+        f = assets / name.strip().removeprefix('./')
+        if not f.is_file():
+            bad.append(f'нет {f.relative_to(assets).as_posix()}')
+        elif digest not in (hashlib.sha256(f.read_bytes()).hexdigest(),
+                            hashlib.sha256(f.read_bytes().replace(CRLF, LF)).hexdigest()):
+            # текстовые файлы в рабочей копии Windows/форка могут быть с CRLF
+            bad.append(f'sha256 {f.relative_to(assets).as_posix()}')
+    if bad:
+        raise ApplyError(f'ресурсы ad/assets не совпадают с SHA256SUMS ({len(bad)}): ' + ', '.join(bad[:5]))
+
+
 def apply(root: Path, assets: Path, dry=False):
+    check_asset_sums(assets)  # до любых правок
     changed = []
     for rel, old, new in REPLACEMENTS:
         p = root / rel

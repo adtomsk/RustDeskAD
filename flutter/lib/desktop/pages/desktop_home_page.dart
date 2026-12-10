@@ -89,6 +89,18 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         alignment: Alignment.center,
         child: loadLogo(),
       ),
+      if (isWindows)  // RustDeskAD: link to our releases page
+        Align(
+          alignment: Alignment.center,
+          child: InkWell(
+            onTap: () => launchUrl(Uri.parse('https://github.com/adtomsk/RustDeskAD/releases')),
+            child: Text(
+              'Новые версии RustDeskAD',
+              style: const TextStyle(
+                  fontSize: 12, decoration: TextDecoration.underline),
+            ),
+          ),
+        ),
       buildTip(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
