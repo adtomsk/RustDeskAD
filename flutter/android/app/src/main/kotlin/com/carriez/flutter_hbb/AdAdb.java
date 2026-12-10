@@ -18,24 +18,28 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+
 /**
  * RustDeskAD (#106): minimal ADB client to the device's own adbd ("ADB to self", plain TCP, e.g. port 5555).
  * One connection, one stream. RSA key authentication like the adb host: the first time Android shows
  * "Allow debugging?" on the screen; with "Always allow" later connections need no confirmation.
- * Wireless debugging with pairing (TLS) is not supported here.
+ * Wireless debugging (Android 11+): adbd answers CNXN with STLS; with an SSLContext from AdTls the
+ * connection continues inside TLS 1.3 and adbd recognises the key stored by pairing (AdPair).
  */
 public final class AdAdb implements Closeable {
     private static final int A_CNXN = 0x4e584e43, A_AUTH = 0x48545541, A_OPEN = 0x4e45504f,
             A_OKAY = 0x59414b4f, A_CLSE = 0x45534c43, A_WRTE = 0x45545257, A_STLS = 0x534c5453;
-    private static final int VERSION = 0x01000001, MAX_DATA = 256 * 1024;
+    private static final int VERSION = 0x01000001, MAX_DATA = 256 * 1024, STLS_VERSION = 0x01000000;
     private static final int AUTH_TOKEN = 1, AUTH_SIGNATURE = 2, AUTH_RSAPUBLICKEY = 3;
     // DigestInfo prefix for SHA-1: adbd verifies the token as a SHA-1 digest
     private static final byte[] SHA1_PREFIX = {0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a,
             0x05, 0x00, 0x04, 0x14};
 
-    private final Socket socket;
-    private final DataInputStream in;
-    private final OutputStream out;
+    private Socket socket;
+    private DataInputStream in;
+    private OutputStream out;
     private int maxData = 4096;
 
     private AdAdb(Socket s) throws IOException {
@@ -50,6 +54,12 @@ public final class AdAdb implements Closeable {
      */
     public static AdAdb connect(String host, int port, KeyPair key, String name, int connectMs, int authWaitMs)
             throws IOException {
+        return connect(host, port, key, name, connectMs, authWaitMs, null);
+    }
+
+    /** As above; tls != null allows the STLS upgrade (wireless debugging port). */
+    public static AdAdb connect(String host, int port, KeyPair key, String name, int connectMs, int authWaitMs,
+            SSLContext tls) throws IOException {
         Socket s = new Socket();
         s.setTcpNoDelay(true);
         s.connect(new InetSocketAddress(host, port), connectMs);
@@ -62,10 +72,19 @@ public final class AdAdb implements Closeable {
                 Msg m = a.read();
                 if (m.cmd == A_CNXN) {
                     a.maxData = Math.max(1024, Math.min(m.arg1, MAX_DATA));
-                    s.setSoTimeout(0);
+                    a.socket.setSoTimeout(0);
                     return a;
                 }
-                if (m.cmd == A_STLS) throw new IOException("adbd requires TLS");
+                if (m.cmd == A_STLS) {
+                    if (tls == null) throw new IOException("adbd requires TLS");
+                    a.send(A_STLS, STLS_VERSION, 0, null);
+                    SSLSocket ss = AdTls.client(tls, s, host, port);
+                    ss.setSoTimeout(connectMs);
+                    a.socket = ss;
+                    a.in = new DataInputStream(ss.getInputStream());
+                    a.out = ss.getOutputStream();
+                    continue;  // adbd now sends CNXN inside TLS (key known from pairing) or closes
+                }
                 if (m.cmd != A_AUTH || m.arg0 != AUTH_TOKEN) throw new IOException("unexpected " + Integer.toHexString(m.cmd));
                 if (!sentSignature) {
                     a.send(A_AUTH, AUTH_SIGNATURE, 0, sign(key, m.data));
@@ -73,7 +92,7 @@ public final class AdAdb implements Closeable {
                 } else if (!sentKey) {
                     a.send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyBlob(key, name));
                     sentKey = true;
-                    s.setSoTimeout(authWaitMs);  // the user confirms on the TV
+                    a.socket.setSoTimeout(authWaitMs);  // the user confirms on the TV
                 } else {
                     throw new IOException("key not accepted");
                 }

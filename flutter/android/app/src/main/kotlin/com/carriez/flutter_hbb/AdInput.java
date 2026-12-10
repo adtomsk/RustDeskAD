@@ -7,6 +7,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.app.UiModeManager;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -20,14 +22,24 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLContext;
 
 /**
  * RustDeskAD (#106): "air mouse" and real keys on Android TV through AdHelper (shell/root rights).
@@ -35,7 +47,11 @@ import java.util.concurrent.TimeUnit;
  * Start order (in the background, at the first remote mouse/media input of a session):
  *   1. root: if a su binary exists (TOX3 with Magisk) — the first time Magisk asks on the screen;
  *   2. ADB to self: if USB/network debugging is on and adbd listens on TCP (service.adb.tcp.port, 5555) —
- *      the first time Android asks "Allow debugging?" on the screen ("Always allow").
+ *      the first time Android asks "Allow debugging?" on the screen ("Always allow");
+ *   3. wireless debugging (Android 11+, Wi-Fi only): TLS port from service.adb.tls.port, from the
+ *      Settings screen or mDNS (_adb-tls-connect._tcp). Pairing is automatic: when Settings shows
+ *      "Pair device with pairing code", the code and ip:port are read from the screen (the accessibility
+ *      service is already ours) and AdPair pairs the app's key. The code is never stored or logged.
  * If neither works, nothing is shown and nothing changes: input keeps the accessibility path as before.
  * A failed start is retried at most once a minute. The helper ends with the connection (EOF on its stdin).
  */
@@ -86,6 +102,7 @@ public final class AdInput {
     /** Real key press through the helper (media keys, HOME). false = not available, caller falls back. */
     public static boolean key(Context c, int code) {
         if (!isTv(c)) return false;
+        if (!ready && c instanceof AccessibilityService) watchScreen((AccessibilityService) c);
         ensure(c);
         if (!ready || !keysOk) return false;
         return queue.offer("k " + code);
@@ -97,6 +114,7 @@ public final class AdInput {
      */
     public static boolean onMouse(AccessibilityService s, int mask, int x, int y, int scale) {
         if (!isTv(s)) return false;
+        if (!ready) watchScreen(s);
         ensure(s);
         if (!ready || !mouseOk) return false;
         int type = mask & 7;
@@ -217,10 +235,28 @@ public final class AdInput {
 
     private static boolean startAdb(Context c) throws IOException {
         if (Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) != 1) return false;
-        int port = adbPort();
         KeyPair key = adbKey(c);
-        // "Allow debugging?" is shown on the TV the first time — wait up to a minute for the answer
-        AdAdb a = AdAdb.connect("127.0.0.1", port, key, "RustDeskAD@" + Build.MODEL, 1500, 60_000);
+        String name = adbName();
+        AdAdb a = null;
+        IOException err = null;
+        try {
+            // "Allow debugging?" is shown on the TV the first time — wait up to a minute for the answer
+            a = AdAdb.connect("127.0.0.1", adbPort(), key, name, 1500, 60_000);
+        } catch (IOException e) {
+            err = e;
+        }
+        if (a == null && wirelessOn(c)) {
+            SSLContext tls = AdTls.context(key);
+            for (int port : tlsPorts(c)) {
+                try {
+                    a = AdAdb.connect("127.0.0.1", port, key, name, 1500, 5_000, tls);
+                    break;
+                } catch (IOException e) {
+                    err = e;  // not paired yet (TLS refused) or a stale port
+                }
+            }
+        }
+        if (a == null) throw err != null ? err : new IOException("no adb port");
         AdAdb.Stream st;
         try {
             st = a.open("exec:" + helperCommand(c));
@@ -254,16 +290,213 @@ public final class AdInput {
     }
 
     private static int adbPort() {
-        for (String prop : new String[]{"service.adb.tcp.port", "persist.adb.tcp.port"}) {
+        for (String name : new String[]{"service.adb.tcp.port", "persist.adb.tcp.port"}) {
+            int p = prop(name);
+            if (p > 0) return p;
+        }
+        return 5555;
+    }
+
+    private static String adbName() {
+        return "RustDeskAD@" + Build.MODEL.replace(' ', '_');
+    }
+
+    // ---- wireless debugging (Android 11+) ----
+
+    private static final Pattern CODE = Pattern.compile("\\d{6}");
+    private static final Pattern HOST_PORT = Pattern.compile("(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9a-fA-F:]+\\]):(\\d{2,5})");
+    private static final long WATCH_MS = 20_000;
+    private static volatile long watchUntil;
+    private static volatile boolean watching, pairing;
+    private static volatile int seenTlsPort;
+    private static volatile int triedCodeHash;
+
+    private static boolean wirelessOn(Context c) {
+        return Build.VERSION.SDK_INT >= 30
+                && Settings.Global.getInt(c.getContentResolver(), "adb_wifi_enabled", 0) == 1;
+    }
+
+    /**
+     * While the helper is not running and the remote user is acting, look at the screen once a second
+     * (for WATCH_MS after the last input) for the wireless debugging screens of Settings.
+     */
+    private static void watchScreen(final AccessibilityService s) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        watchUntil = SystemClock.uptimeMillis() + WATCH_MS;
+        if (watching) return;
+        synchronized (AdInput.class) {
+            if (watching) return;
+            watching = true;
+        }
+        Thread t = new Thread(() -> {
             try {
-                String v = (String) Class.forName("android.os.SystemProperties")
-                        .getMethod("get", String.class).invoke(null, prop);
-                int p = Integer.parseInt(v.trim());
-                if (p > 0 && p < 65536) return p;
+                while (!ready && SystemClock.uptimeMillis() < watchUntil) {
+                    scanScreen(s);
+                    Thread.sleep(1000);
+                }
+            } catch (Throwable e) {
+                Log.d(TAG, "screen watch: " + e);
+            }
+            watching = false;
+        }, "RustDeskAD-adb-watch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void scanScreen(AccessibilityService s) {
+        if (!wirelessOn(s)) return;
+        AccessibilityNodeInfo root = s.getRootInActiveWindow();
+        if (root == null) return;
+        CharSequence pkg = root.getPackageName();
+        if (pkg == null || !pkg.toString().toLowerCase(Locale.ROOT).contains("settings")) return;
+        List<String> texts = new ArrayList<>();
+        collect(root, texts, 0);
+        String code = null, host = null;
+        int port = 0;
+        for (String t : texts) {
+            if (code == null && CODE.matcher(t).matches()) code = t;
+            Matcher m = HOST_PORT.matcher(t);
+            if (host == null && m.find()) {
+                host = m.group(1).replace("[", "").replace("]", "");
+                port = Integer.parseInt(m.group(2));
+            }
+        }
+        if (host == null || port <= 0 || port > 65535) return;
+        if (code == null) {  // the "Wireless debugging" screen: "IP address & Port" = the TLS port
+            if (port != seenTlsPort) {
+                seenTlsPort = port;
+                lastFail = 0;
+                ensure(s);
+            }
+            return;
+        }
+        if (pairing || code.hashCode() == triedCodeHash) return;
+        triedCodeHash = code.hashCode();
+        pairing = true;
+        final String fCode = code, fHost = host;
+        final int fPort = port;
+        final Context app = s.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                KeyPair key = adbKey(app);
+                try {
+                    AdPair.pair("127.0.0.1", fPort, fCode, key, adbName(), 10_000);
+                } catch (java.net.ConnectException e) {
+                    AdPair.pair(fHost, fPort, fCode, key, adbName(), 10_000);
+                }
+                Log.d(TAG, "wireless debugging: paired");
+                lastFail = 0;
+                watchUntil = SystemClock.uptimeMillis() + WATCH_MS;  // next: the TLS port on the screen
+            } catch (Throwable e) {
+                Log.d(TAG, "wireless debugging: pairing failed: " + e);
+            }
+            pairing = false;
+        }, "RustDeskAD-adb-pair");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void collect(AccessibilityNodeInfo n, List<String> out, int depth) {
+        if (n == null || depth > 40 || out.size() > 400) return;
+        CharSequence t = n.getText();
+        if (t != null && t.length() > 0 && t.length() < 200) out.add(t.toString().trim());
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out, depth + 1);
+    }
+
+    /** Candidate TLS ports: system property, the port seen on the screen, then mDNS for this device. */
+    private static List<Integer> tlsPorts(Context c) {
+        LinkedHashSet<Integer> ports = new LinkedHashSet<>();
+        int p = prop("service.adb.tls.port");
+        if (p > 0) ports.add(p);
+        if (seenTlsPort > 0) ports.add(seenTlsPort);
+        ports.addAll(mdnsPorts(c, 3_000));
+        return new ArrayList<>(ports);
+    }
+
+    private static List<Integer> mdnsPorts(Context c, long waitMs) {
+        final List<Integer> res = new ArrayList<>();
+        final NsdManager nsd = (NsdManager) c.getSystemService(Context.NSD_SERVICE);
+        if (nsd == null) return res;
+        final LinkedBlockingQueue<NsdServiceInfo> found = new LinkedBlockingQueue<>();
+        NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
+            @Override
+            public void onStartDiscoveryFailed(String t, int e) {
+            }
+
+            @Override
+            public void onStopDiscoveryFailed(String t, int e) {
+            }
+
+            @Override
+            public void onDiscoveryStarted(String t) {
+            }
+
+            @Override
+            public void onDiscoveryStopped(String t) {
+            }
+
+            @Override
+            public void onServiceFound(NsdServiceInfo i) {
+                found.offer(i);
+            }
+
+            @Override
+            public void onServiceLost(NsdServiceInfo i) {
+            }
+        };
+        try {
+            nsd.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, l);
+            long end = SystemClock.uptimeMillis() + waitMs;
+            List<NsdServiceInfo> infos = new ArrayList<>();
+            NsdServiceInfo i;
+            while ((i = found.poll(Math.max(1, end - SystemClock.uptimeMillis()), TimeUnit.MILLISECONDS)) != null) {
+                infos.add(i);
+            }
+            for (NsdServiceInfo info : infos) {
+                final LinkedBlockingQueue<NsdServiceInfo> resolved = new LinkedBlockingQueue<>();
+                nsd.resolveService(info, new NsdManager.ResolveListener() {
+                    @Override
+                    public void onResolveFailed(NsdServiceInfo x, int e) {
+                        resolved.offer(x);
+                    }
+
+                    @Override
+                    public void onServiceResolved(NsdServiceInfo x) {
+                        resolved.offer(x);
+                    }
+                });
+                NsdServiceInfo r = resolved.poll(2, TimeUnit.SECONDS);
+                if (r != null && r.getPort() > 0 && isLocal(r.getHost())) res.add(r.getPort());
+            }
+        } catch (Throwable e) {
+            Log.d(TAG, "mdns: " + e);
+        } finally {
+            try {
+                nsd.stopServiceDiscovery(l);
             } catch (Throwable ignored) {
             }
         }
-        return 5555;
+        return res;
+    }
+
+    private static boolean isLocal(InetAddress a) {
+        if (a == null) return false;
+        try {
+            return a.isLoopbackAddress() || NetworkInterface.getByInetAddress(a) != null;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private static int prop(String name) {
+        try {
+            String v = (String) Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class).invoke(null, name);
+            int p = Integer.parseInt(v.trim());
+            return p > 0 && p < 65536 ? p : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     /** The app's own adb key (RSA 2048), kept in its private files. */
