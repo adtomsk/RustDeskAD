@@ -3,5 +3,8 @@
   <fields>;
 }
 
+# RustDeskAD #106: helper started by app_process by class name (not referenced from code)
+-keep class com.carriez.flutter_hbb.AdHelper { public static void main(java.lang.String[]); }
+
 # Keep rustls-platform-verifier classes for JNI
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

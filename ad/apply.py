@@ -294,6 +294,13 @@ MANIFEST_WSS_NEW = (MANIFEST_WSS_OLD +
                     '    <!-- RustDeskAD #106: debugging on for the session only (granted by adb once) -->\n'
                     '    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"\n'
                     '        tools:ignore="ProtectedPermissions" />\n')
+# #106 (11.12.2026, сборка 19 на спальне Dune): R8 выкинул AdHelper — его запускает только app_process по имени
+# класса (ClassNotFoundException и через su, и через adb); держим класс и main
+PROGUARD = 'flutter/android/app/proguard-rules'
+PROGUARD_OLD = '# Keep rustls-platform-verifier classes for JNI\n'
+PROGUARD_NEW = ('# RustDeskAD #106: helper started by app_process by class name (not referenced from code)\n'
+                '-keep class com.carriez.flutter_hbb.AdHelper { public static void main(java.lang.String[]); }\n'
+                '\n' + PROGUARD_OLD)
 # #104 (11.12.2026): падения Java/Kotlin — в файл приложения Android/data/<пакет>/files/crash.log (AdCrash),
 # наружу ничего не отправляется
 MAIN_APP = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainApplication.kt'
@@ -734,6 +741,7 @@ REPLACEMENTS += [
     (MAIN_APP, CRASH_HOOK_OLD, CRASH_HOOK_NEW),
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_QUERIES_OLD, MANIFEST_QUERIES_NEW),
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_WSS_OLD, MANIFEST_WSS_NEW),
+    (PROGUARD, PROGUARD_OLD, PROGUARD_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]
 
