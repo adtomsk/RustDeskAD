@@ -1614,8 +1614,11 @@ String translate(String name) {
   if (name.startsWith('Failed to') && name.contains(': ')) {
     return name.split(': ').map((x) => translate(x)).join(': ');
   }
-  return platformFFI.translate(name, localeName);
+  return rdadBrand(platformFFI.translate(name, localeName));  // RustDeskAD #103
 }
+
+// RustDeskAD #103: shown name of the app (APP_NAME stays RustDesk: settings dir, paths, service)
+String rdadBrand(String s) => s.replaceAll(RegExp(r'RustDesk(?![A-Za-z])'), 'RustDeskAD');
 
 // This function must be kept the same as the one in rust and sciter code.
 // rust: libs/hbb_common/src/config.rs -> option2bool()
@@ -3068,7 +3071,7 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name = rdadBrand(bind.mainGetAppNameSync());  // RustDeskAD #103: window title
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;

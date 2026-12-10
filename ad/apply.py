@@ -826,6 +826,52 @@ REPLACEMENTS += [
      "    bind.mainSetLocalOption(key: 'ad-enable-audio', value: _audioOk ? 'Y' : 'N');\n"),
 ]
 
+# #103 (11.12.2026, владелец: «делаем брендинг»): видимые надписи «RustDesk» → «RustDeskAD». APP_NAME НЕ меняем:
+# от него зависят каталог настроек Android (ID, ключи), is_custom_client, пути и служба Windows. Поэтому и ярлыки
+# Windows («RustDesk.lnk», «RustDesk Tray.lnk») остаются: их имя строит установщик из APP_NAME, и по тому же
+# имени их удаляют обновление и деинсталляция — переименование оставило бы мёртвые ярлыки. Текст интерфейса —
+# rdadBrand() при показе перевода (ключи переводов с {RustDesk} не трогаем); «RustDeskAD» не удваивается.
+RDAD_BRAND_FUNC = ("\n// RustDeskAD #103: shown name of the app (APP_NAME stays RustDesk: settings dir, paths, service)\n"
+                   "String rdadBrand(String s) => s.replaceAll(RegExp(r'RustDesk(?![A-Za-z])'), 'RustDeskAD');\n")
+K_DIR = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/'
+BRANDING = [
+    ('flutter/android/app/src/main/AndroidManifest.xml',
+     '            android:label="RustDesk Input"\n', '            android:label="RustDeskAD Input"\n'),
+    ('flutter/android/app/src/main/res/values/strings.xml',
+     '    <string name="app_name">RustDesk</string>\n', '    <string name="app_name">RustDeskAD</string>\n'),
+    ('flutter/android/app/src/main/res/values/strings.xml',
+     'using virtual touch, when RustDesk screen sharing is established', 'using virtual touch, when RustDeskAD screen sharing is established'),
+    (K_DIR + 'BootReceiver.kt',
+     'Toast.makeText(context, "RustDesk is Open", Toast.LENGTH_LONG)', 'Toast.makeText(context, "RustDeskAD is Open", Toast.LENGTH_LONG)'),
+    (K_DIR + 'FloatingWindowService.kt',
+     'translate("Show RustDesk"))\n', 'translate("Show RustDesk").replace("RustDesk", "RustDeskAD"))  // RustDeskAD #103\n'),
+    (K_DIR + 'MainService.kt',
+     'const val DEFAULT_NOTIFY_TITLE = "RustDesk"\n', 'const val DEFAULT_NOTIFY_TITLE = "RustDeskAD"  // RustDeskAD #103\n'),
+    (K_DIR + 'MainService.kt',
+     '            val channelName = "RustDesk Service"\n', '            val channelName = "RustDeskAD Service"\n'),
+    (K_DIR + 'MainService.kt',
+     '                description = "RustDesk Service Channel"\n', '                description = "RustDeskAD Service Channel"\n'),
+    ('flutter/lib/common.dart',
+     '  return platformFFI.translate(name, localeName);\n}\n',
+     '  return rdadBrand(platformFFI.translate(name, localeName));  // RustDeskAD #103\n}\n' + RDAD_BRAND_FUNC),
+    ('flutter/lib/common.dart',
+     '  final name = bind.mainGetAppNameSync();\n  switch (overrideType ?? kWindowType) {\n',
+     '  final name = rdadBrand(bind.mainGetAppNameSync());  // RustDeskAD #103: window title\n'
+     '  switch (overrideType ?? kWindowType) {\n'),
+    ('flutter/lib/main.dart',
+     '              : bind.mainGetAppNameSync(),\n', '              : rdadBrand(bind.mainGetAppNameSync()),  // RustDeskAD #103\n'),
+    ('flutter/lib/mobile/pages/home_page.dart',
+     '    return Text(bind.mainGetAppNameSync());\n', '    return Text(rdadBrand(bind.mainGetAppNameSync()));  // RustDeskAD #103\n'),
+    ('src/tray.rs',
+     '                crate::get_app_name(),\n                translate("Service is running".to_owned()),\n',
+     '                crate::get_app_name() + "AD",  // RustDeskAD #103: tray tooltip\n'
+     '                translate("Service is running".to_owned()),\n'),
+    ('src/tray.rs',
+     '                crate::get_app_name(),\n                translate("Ready".to_owned()),\n',
+     '                crate::get_app_name() + "AD",  // RustDeskAD #103\n                translate("Ready".to_owned()),\n'),
+]
+
+REPLACEMENTS += BRANDING
 REPLACEMENTS += [
     ('flutter/lib/utils/android_documents.dart', LOG_PROMPT_OLD, LOG_PROMPT_NEW),
     ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
