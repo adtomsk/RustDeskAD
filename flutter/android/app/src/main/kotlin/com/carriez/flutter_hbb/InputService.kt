@@ -189,7 +189,9 @@ class InputService : AccessibilityService() {
             timer.purge()
             recentActionTask = object : TimerTask() {
                 override fun run() {
-                    performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    if (!AdInput.recents(this@InputService)) {  // RustDeskAD #106: TV recents
+                        performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    }
                     recentActionTask = null
                 }
             }

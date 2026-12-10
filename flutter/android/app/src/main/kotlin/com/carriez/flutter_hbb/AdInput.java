@@ -58,7 +58,9 @@ import javax.net.ssl.SSLContext;
 public final class AdInput {
     private static final String TAG = "RustDeskAD-input";
     private static final long RETRY_MS = 60_000;
-    private static final long RECENTS_HOLD_MS = 400;
+    // the client's "Recents" button = middle button held 500 ms; Home = tap (down+up at once)
+    private static final long RECENTS_HOLD_MS = 250;
+    private static final long DOUBLE_HOME_GAP_MS = 80;
     private static final String[] SU_PATHS = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
             "/debug_ramdisk/su", "/system/sbin/su"};
 
@@ -163,6 +165,21 @@ public final class AdInput {
             default:
                 return false;
         }
+    }
+
+    /**
+     * "Recents" without the helper (upstream: GLOBAL_ACTION_RECENTS, which Google TV ignores). On TV:
+     * double HOME — accessibility GLOBAL_ACTION_HOME is a real HOME key press, and Google TV opens its
+     * recents screen on HOME pressed twice. Caution: focus there may land on "Close all".
+     * false = not a TV, the caller keeps the upstream action.
+     */
+    public static boolean recents(AccessibilityService s) {
+        if (!isTv(s)) return false;
+        if (ready && keysOk && queue.offer("r")) return true;
+        s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+        SystemClock.sleep(DOUBLE_HOME_GAP_MS);
+        s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+        return true;
     }
 
     /** Called when the session ends (no peers): the helper and the virtual mouse go away. */

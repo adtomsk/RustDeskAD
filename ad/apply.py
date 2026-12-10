@@ -249,6 +249,13 @@ MOUSE_HOOK_NEW = (MOUSE_HOOK_OLD +
                   '        if (AdInput.onMouse(this, mask, _x, _y, SCREEN_INFO.scale)) {  // RustDeskAD #106: air mouse\n'
                   '            return\n'
                   '        }\n')
+# «Недавние» без помощника: GLOBAL_ACTION_RECENTS Google TV игнорирует — на ТВ двойное «Домой» (AdInput.recents)
+RECENTS_HOOK_OLD = ('                    performGlobalAction(GLOBAL_ACTION_RECENTS)\n'
+                    '                    recentActionTask = null\n')
+RECENTS_HOOK_NEW = ('                    if (!AdInput.recents(this@InputService)) {  // RustDeskAD #106: TV recents\n'
+                    '                        performGlobalAction(GLOBAL_ACTION_RECENTS)\n'
+                    '                    }\n'
+                    '                    recentActionTask = null\n')
 MAIN_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt'
 STOP_HOOK_OLD = '                Log.d(logTag, "from rust:stop_capture")\n                stopCapture()\n'
 STOP_HOOK_NEW = STOP_HOOK_OLD + '                AdInput.stop()  // RustDeskAD #106: session over — helper and virtual mouse go away\n'
@@ -518,6 +525,7 @@ REPLACEMENTS += [
     ('src/common.rs', UPDATE_CHECK_OLD, UPDATE_CHECK_NEW),
     (DESKTOP_HOME, RELEASES_LINK_OLD, RELEASES_LINK_NEW),
     (INPUT_SERVICE, MOUSE_HOOK_OLD, MOUSE_HOOK_NEW),
+    (INPUT_SERVICE, RECENTS_HOOK_OLD, RECENTS_HOOK_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]
 
