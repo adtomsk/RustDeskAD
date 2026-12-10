@@ -308,7 +308,8 @@ public final class AdInput {
         try {
             if (!isTv(c)) return "";
             boolean su = hasSu();
-            boolean adb = Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1;
+            boolean adb = Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1
+                    || canToggleAdb(c);  // off between sessions, turned on for the session
             StringBuilder avail = new StringBuilder("0");
             if (su) avail.append(",1");
             if (adb) avail.append(",2");
@@ -329,6 +330,18 @@ public final class AdInput {
             closeQuietly();
             lastX = lastY = -1;
         }
+        final Context c = appCtx;
+        if (c != null) {
+            Thread t = new Thread(() -> {
+                try {
+                    Thread.sleep(300);  // let the helper read "q" and clean up its virtual mouse
+                } catch (InterruptedException ignored) {
+                }
+                restoreAdb(c);
+            }, "RustDeskAD-adb-off");
+            t.setDaemon(true);
+            t.start();
+        }
     }
 
     // ---- start ----
@@ -342,6 +355,7 @@ public final class AdInput {
             starting = true;
         }
         final Context app = c.getApplicationContext();
+        appCtx = app;
         Thread t = new Thread(() -> {
             boolean ok = false;
             try {
@@ -390,8 +404,61 @@ public final class AdInput {
         return true;
     }
 
+    // ---- debugging on demand (#106, owner 11.12: "adb off" between sessions) ----
+    // With WRITE_SECURE_SETTINGS (granted once by box_provision.py, kept across reboots) the app turns
+    // debugging on for the session only and back off in stop(). A helper started through adbd cannot
+    // outlive it: init kills adbd's whole process group when debugging is turned off (checked 11.12).
+    private static final String PREF_RESTORE = "adb_restore";  // bit 1: adb_enabled, bit 2: adb_wifi_enabled
+    private static volatile Context appCtx;
+
+    static boolean canToggleAdb(Context c) {
+        return c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static void markRestore(Context c, int bit) {
+        android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        p.edit().putInt(PREF_RESTORE, p.getInt(PREF_RESTORE, 0) | bit).commit();
+    }
+
+    /** Turn off what this app turned on (end of session, or left over after a crash). */
+    static void restoreAdb(Context c) {
+        try {
+            android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            int r = p.getInt(PREF_RESTORE, 0);
+            if (r == 0 || !canToggleAdb(c)) return;
+            if ((r & 2) != 0) Settings.Global.putInt(c.getContentResolver(), "adb_wifi_enabled", 0);
+            if ((r & 1) != 0) Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0);
+            p.edit().remove(PREF_RESTORE).commit();
+            Log.d(TAG, "debugging turned back off: " + r);
+        } catch (Throwable t) {
+            Log.d(TAG, "restore adb: " + t);
+        }
+    }
+
+    /** Wireless debugging on (Android 11+, Wi-Fi; first time on a network the TV asks to allow it). */
+    private static boolean enableWireless(Context c) throws InterruptedException {
+        if (Build.VERSION.SDK_INT < 30 || !canToggleAdb(c)) return false;
+        if (!wirelessOn(c)) {
+            markRestore(c, 2);
+            Settings.Global.putInt(c.getContentResolver(), "adb_wifi_enabled", 1);
+        }
+        // the setting reads 0 for a few seconds until adbd starts the TLS server (140.200: ~5 s)
+        for (int i = 0; i < 30 && !wirelessOn(c); i++) Thread.sleep(500);
+        return wirelessOn(c);
+    }
+
     private static boolean startAdb(Context c) throws IOException {
-        if (Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) != 1) return false;
+        appCtx = c;
+        if (Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) != 1) {
+            if (!canToggleAdb(c)) return false;
+            markRestore(c, 1);
+            Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 1);
+            try {
+                Thread.sleep(1500);  // adbd starting
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+        }
         KeyPair key = adbKey(c);
         String name = adbName();
         AdAdb a = null;
@@ -402,7 +469,13 @@ public final class AdInput {
         } catch (IOException e) {
             err = e;
         }
-        if (a == null && wirelessOn(c)) {
+        boolean wireless;
+        try {
+            wireless = a == null && (wirelessOn(c) || enableWireless(c));
+        } catch (InterruptedException e) {
+            throw new IOException(e);
+        }
+        if (wireless) {
             SSLContext tls = AdTls.context(key);
             for (int port : tlsPorts(c)) {
                 try {

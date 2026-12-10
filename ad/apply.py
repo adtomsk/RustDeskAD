@@ -287,6 +287,13 @@ MANIFEST_QUERIES_NEW = ('        <!-- RustDeskAD #104/#106: home apps for "Home"
                         '        <package android:name="ru.adtomsk.tvhome" />\n'
                         '        <package android:name="com.google.android.tvlauncher" />\n'
                         '    </queries>\n')
+# #106 (11.12.2026, владелец: отладку между сеансами выключать): WRITE_SECURE_SETTINGS — выдаётся один раз
+# box_provision.py (pm grant), приложение включает отладку только на время сеанса (AdInput.startAdb/restoreAdb)
+MANIFEST_WSS_OLD = '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n'
+MANIFEST_WSS_NEW = (MANIFEST_WSS_OLD +
+                    '    <!-- RustDeskAD #106: debugging on for the session only (granted by adb once) -->\n'
+                    '    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"\n'
+                    '        tools:ignore="ProtectedPermissions" />\n')
 # #104 (11.12.2026): падения Java/Kotlin — в файл приложения Android/data/<пакет>/files/crash.log (AdCrash),
 # наружу ничего не отправляется
 MAIN_APP = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainApplication.kt'
@@ -726,6 +733,7 @@ REPLACEMENTS += [
     (INPUT_SERVICE, HOME_HOOK_OLD, HOME_HOOK_NEW),
     (MAIN_APP, CRASH_HOOK_OLD, CRASH_HOOK_NEW),
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_QUERIES_OLD, MANIFEST_QUERIES_NEW),
+    ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_WSS_OLD, MANIFEST_WSS_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
 ]
 
