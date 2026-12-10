@@ -239,7 +239,19 @@ MEDIA_DISPATCH_NEW = ('            if (!AdInput.key(this, media)) {  // RustDesk
                       '                am.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, media))\n'
                       '            }\n')
 assert DPAD_FUNC_V3.count(MEDIA_DISPATCH_OLD) == 1
-DPAD_FUNC = DPAD_FUNC_V3.replace(MEDIA_DISPATCH_OLD, MEDIA_DISPATCH_NEW)
+# DPAD_FUNC_V4 — ветка ad-next 11.12.2026 до настоящих клавиш (14181ab)
+DPAD_FUNC_V4 = DPAD_FUNC_V3.replace(MEDIA_DISPATCH_OLD, MEDIA_DISPATCH_NEW)
+# #106 (11.12.2026): клавиши управляющей стороны на ТВ — настоящими нажатиями через помощника (стрелки и ОК
+# в WebView/Лампе на Android 11, буквы и Backspace в полях); нет помощника, режим «Спецвозможности»,
+# громкость/питание, не-ASCII текст — AdInput.keyEvent возвращает false, дальше прежний путь
+KEYS_HELPER_CALL = ('        if (AdInput.keyEvent(this, code, KeyEventConverter.toAndroidKeyEvent(keyEvent).metaState,\n'
+                    '                keyEvent.getDown(), keyEvent.getPress(),\n'
+                    '                if (keyEvent.hasSeq()) keyEvent.getSeq()\n'
+                    '                else if (keyEvent.getMode() == KeyboardMode.Legacy && keyEvent.hasChr() &&\n'
+                    '                    (keyEvent.getDown() || keyEvent.getPress())) String(Character.toChars(keyEvent.getChr()))\n'
+                    '                else null)) return true  // RustDeskAD #106: real keys via helper\n')
+assert DPAD_FUNC_V4.count(MEDIA_CALL_NEW) == 1
+DPAD_FUNC = DPAD_FUNC_V4.replace(MEDIA_CALL_NEW, KEYS_HELPER_CALL + MEDIA_CALL_NEW)
 
 # #106 (11.12.2026): аэромышь — мышь управляющей стороны на Android TV → виртуальная UHID-мышь помощника
 # AdHelper (ad/assets: AdHelper.java, AdAdb.java, AdInput.java); помощник запускается сам (su или ADB на
@@ -292,6 +304,7 @@ MIGRATIONS = [
     (INPUT_SERVICE, DPAD_FUNC_V1, DPAD_FUNC),
     (INPUT_SERVICE, DPAD_FUNC_V2, DPAD_FUNC),
     (INPUT_SERVICE, DPAD_FUNC_V3, DPAD_FUNC),
+    (INPUT_SERVICE, DPAD_FUNC_V4, DPAD_FUNC),
 ]  # экранный пульт и его высота — ниже, после REMOTE_UI
 
 OVERLAY = 'flutter/lib/common/widgets/overlay.dart'

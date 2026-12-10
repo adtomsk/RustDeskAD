@@ -111,6 +111,46 @@ public final class AdInput {
     }
 
     /**
+     * Keyboard key from the remote (#106): real key events through the helper — arrows/OK work in WebView
+     * (Lampa) on Android 11 too, letters and Backspace type into fields. code = Android key code (0 = none),
+     * meta = KeyEvent meta state, text = characters to type (seq / legacy chr) or null. Key down/press →
+     * one full press; key up is swallowed. false = not available (A11Y mode, no helper, volume/power,
+     * non-ASCII text) — the caller keeps the upstream path.
+     */
+    public static boolean keyEvent(Context c, int code, int meta, boolean down, boolean press, String text) {
+        if (!isTv(c) || mode(c) == MODE_A11Y) return false;
+        if (code == 24 || code == 25 || code == 164 || code == 26) return false;  // volume, mute, power: upstream
+        boolean hasText = text != null && !text.isEmpty();
+        if (hasText && !ascii(text)) return false;
+        if (!hasText && code <= 0) return false;
+        if (!ready && c instanceof AccessibilityService) watchScreen((AccessibilityService) c);
+        ensure(c);
+        if (!ready || !keysOk) return false;
+        if (!down && !press) return true;  // up: the press was already sent whole
+        if (hasText) return queue.offer("t " + hexOf(text));
+        if (isModifier(code)) return true;  // Shift/Ctrl/Alt/Meta alone: carried as meta of the next key
+        return queue.offer("k " + code + " " + meta);
+    }
+
+    static boolean ascii(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch < 0x20 || ch > 0x7e) return false;
+        }
+        return true;
+    }
+
+    static boolean isModifier(int code) {
+        return (code >= 57 && code <= 60) || (code >= 113 && code <= 118);  // ALT_*, SHIFT_*, CTRL_*, META_*
+    }
+
+    static String hexOf(String s) {
+        StringBuilder b = new StringBuilder();
+        for (byte v : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) b.append(String.format("%02x", v & 0xff));
+        return b.toString();
+    }
+
+    /**
      * Remote mouse event (mask/x/y as in InputService.onMouseInput). true = handled by the virtual mouse;
      * false = not available or not ours — the caller keeps the upstream path.
      */

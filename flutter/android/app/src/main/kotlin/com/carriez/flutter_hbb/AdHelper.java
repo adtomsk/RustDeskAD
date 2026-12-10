@@ -62,7 +62,8 @@ public final class AdHelper {
                         case "m": move(Integer.parseInt(p[1]), Integer.parseInt(p[2])); break;
                         case "b": buttons = Integer.parseInt(p[1]) & 7; report(0, 0, 0); break;
                         case "w": report(0, 0, Integer.signum(Integer.parseInt(p[1]))); break;
-                        case "k": key(Integer.parseInt(p[1])); break;
+                        case "k": key(Integer.parseInt(p[1]), p.length > 2 ? Integer.parseInt(p[2]) : 0); break;
+                        case "t": text(new String(hex(p[1]), StandardCharsets.UTF_8)); break;
                         case "r": key(3); Thread.sleep(80); key(3); break;
                         case "q": return;
                         default: break;
@@ -162,11 +163,31 @@ public final class AdHelper {
     }
 
     private static void key(int code) throws Exception {
+        key(code, 0);
+    }
+
+    /** Full press (down + up) — never a lone down: a lost up would make the system auto-repeat the key. */
+    private static void key(int code, int meta) throws Exception {
         if (inputManager == null) return;
         long down = (Long) uptimeMillis.invoke(null);
         for (int action = 0; action <= 1; action++) {  // ACTION_DOWN, ACTION_UP
-            Object ev = keyEventCtor.newInstance(down, (Long) uptimeMillis.invoke(null), action, code, 0, 0,
+            Object ev = keyEventCtor.newInstance(down, (Long) uptimeMillis.invoke(null), action, code, 0, meta,
                     -1 /* KeyCharacterMap.VIRTUAL_KEYBOARD */, 0, 0, 0x101 /* SOURCE_KEYBOARD */);
+            injectInputEvent.invoke(inputManager, ev, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */);
+        }
+    }
+
+    /** Text as real key events of the virtual keyboard map (ASCII; other characters have no keys). */
+    private static void text(String s) throws Exception {
+        if (inputManager == null) return;
+        android.view.KeyEvent[] events = android.view.KeyCharacterMap
+                .load(-1 /* VIRTUAL_KEYBOARD */).getEvents(s.toCharArray());
+        if (events == null) {
+            System.out.println("E t nomap");
+            System.out.flush();
+            return;
+        }
+        for (android.view.KeyEvent ev : events) {
             injectInputEvent.invoke(inputManager, ev, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */);
         }
     }

@@ -680,6 +680,12 @@ class InputService : AccessibilityService() {
             hbb.MessageOuterClass.ControlKey.PageDown -> KeyEventAndroid.KEYCODE_MEDIA_FAST_FORWARD
             else -> 0
         } else KeyEventConverter.toAndroidKeyEvent(keyEvent).keyCode
+        if (AdInput.keyEvent(this, code, KeyEventConverter.toAndroidKeyEvent(keyEvent).metaState,
+                keyEvent.getDown(), keyEvent.getPress(),
+                if (keyEvent.hasSeq()) keyEvent.getSeq()
+                else if (keyEvent.getMode() == KeyboardMode.Legacy && keyEvent.hasChr() &&
+                    (keyEvent.getDown() || keyEvent.getPress())) String(Character.toChars(keyEvent.getChr()))
+                else null)) return true  // RustDeskAD #106: real keys via helper
         if (tryHandleMediaKey(code, keyEvent.getDown() || keyEvent.getPress())) return true  // RustDeskAD: медиакнопки
         if (Build.VERSION.SDK_INT < 33) {  // RustDeskAD: Android TV < 13
             if (tryHandleDpadByDuneIp(code, keyEvent.getDown() || keyEvent.getPress())) return true
