@@ -18,6 +18,9 @@ import java.nio.charset.StandardCharsets;
  * It is started by the app (AdInput) and lives exactly as long as its stdin: the app keeps the adb/su
  * stream open for the session; EOF (session ended, app killed, adb closed) removes the virtual mouse
  * and ends the process. Commands, one per line:
+ *   a X Y     move the virtual (UHID) mouse cursor to screen pixel X,Y (tracked position, paced, no drift)
+ *   s W H     screen size in pixels (for the tracked position)
+ *   h         re-park the cursor before the next "a" (position unknown)
  *   m DX DY   relative move of the virtual (UHID) mouse
  *   b MASK    mouse buttons held: 1 left, 2 right, 4 middle
  *   w V       wheel, V = +1 up / -1 down
@@ -53,12 +56,23 @@ public final class AdHelper {
         Runtime.getRuntime().addShutdownHook(new Thread(AdHelper::destroyUhid));
         try {
             BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-            String line;
-            while ((line = in.readLine()) != null) {
+            String line, next = null;
+            while ((line = next != null ? next : in.readLine()) != null) {
+                next = null;
                 String[] p = line.trim().split("\\s+");
                 if (p.length == 0 || p[0].isEmpty()) continue;
                 try {
+                    if (p[0].equals("a")) {
+                        // coalesce a burst of absolute moves (1000 Hz mice): only the latest target matters
+                        while (in.ready() && (next = in.readLine()) != null && next.startsWith("a ")) {
+                            p = next.trim().split("\\s+");
+                            next = null;
+                        }
+                    }
                     switch (p[0]) {
+                        case "a": moveTo(Integer.parseInt(p[1]), Integer.parseInt(p[2])); break;
+                        case "s": scrW = Integer.parseInt(p[1]); scrH = Integer.parseInt(p[2]); break;
+                        case "h": cx = cy = -1; break;
                         case "m": move(Integer.parseInt(p[1]), Integer.parseInt(p[2])); break;
                         case "b": buttons = Integer.parseInt(p[1]) & 7; report(0, 0, 0); break;
                         case "w": report(0, 0, Integer.signum(Integer.parseInt(p[1]))); break;
@@ -103,6 +117,39 @@ public final class AdHelper {
         } catch (Throwable t) {
             uhid = null;
             return false;
+        }
+    }
+
+    // ---- absolute positioning on a relative mouse (#106, bedroom 11.12: cursors drifted apart) ----
+    // Android accelerates a mouse (PointerVelocityControlParameters 500..3000 counts/s, x3) only while reports
+    // follow each other closely (VelocityControl resets after STOP_TIME, 3 ms): moves paced PACE_MS apart go
+    // 1:1. The helper tracks the cursor itself (clamped to the screen like the system does) and parks it in
+    // the top-left corner once, so the position is known exactly.
+    private static final long PACE_MS = 5;
+    private static int scrW = 1920, scrH = 1080, cx = -1, cy = -1;
+    private static long lastMove;
+
+    private static void paced(int dx, int dy) throws Exception {
+        long wait = lastMove + PACE_MS - System.currentTimeMillis();
+        if (wait > 0) Thread.sleep(wait);
+        report(dx, dy, 0);
+        lastMove = System.currentTimeMillis();
+    }
+
+    private static void moveTo(int tx, int ty) throws Exception {
+        if (uhid == null) return;
+        tx = Math.max(0, Math.min(scrW - 1, tx));
+        ty = Math.max(0, Math.min(scrH - 1, ty));
+        if (cx < 0) {  // park: far past the corner, the system clamps at 0,0
+            for (int i = Math.max(scrW, scrH) / 127 + 2; i > 0; i--) paced(-127, -127);
+            cx = cy = 0;
+        }
+        while (cx != tx || cy != ty) {
+            int sx = Math.max(-127, Math.min(127, tx - cx));
+            int sy = Math.max(-127, Math.min(127, ty - cy));
+            paced(sx, sy);
+            cx += sx;
+            cy += sy;
         }
     }
 

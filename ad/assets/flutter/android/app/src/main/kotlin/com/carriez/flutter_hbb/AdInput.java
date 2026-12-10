@@ -77,6 +77,9 @@ public final class AdInput {
 
     // mouse state (input thread)
     private static int lastX = -1, lastY = -1;
+    private static volatile boolean sizeSent;
+    // Ctrl+Alt+M on the remote keyboard: virtual mouse off (upstream touch path) / on again (#106)
+    private static volatile boolean mouseOff;
     private static boolean leftAsOk;
     private static long middleDownAt;
 
@@ -119,6 +122,19 @@ public final class AdInput {
      */
     public static boolean keyEvent(Context c, int code, int meta, boolean down, boolean press, String text) {
         if (!isTv(c) || mode(c) == MODE_A11Y) return false;
+        if (code == 41 && (meta & 0x1000) != 0 && (meta & 0x02) != 0) {  // Ctrl+Alt+M: mouse off / on
+            if (down || press) {
+                mouseOff = !mouseOff;
+                if (mouseOff) {
+                    queue.offer("b 0");
+                } else {
+                    queue.offer("h");  // re-park: the position is unknown after the touch path
+                    lastX = lastY = -1;
+                }
+                Log.d(TAG, "virtual mouse " + (mouseOff ? "off" : "on"));
+            }
+            return true;
+        }
         if (code == 24 || code == 25 || code == 164 || code == 26) return false;  // volume, mute, power: upstream
         boolean hasText = text != null && !text.isEmpty();
         if (hasText && !ascii(text)) return false;
@@ -160,18 +176,23 @@ public final class AdInput {
             setMode(s, x);
             return true;
         }
-        if (mode(s) == MODE_A11Y) return false;
+        if (mode(s) == MODE_A11Y || mouseOff) return false;
         if (!ready) watchScreen(s);
         ensure(s);
         if (!ready || !mouseOk) return false;
         int type = mask & 7;
         int buttons = mask >> 3;
         switch (type) {
-            case 0: {  // move (with or without buttons held)
+            case 0: {  // move (with or without buttons held): absolute target, the helper tracks the cursor
                 int px = Math.max(0, x) * scale, py = Math.max(0, y) * scale;
-                if (lastX >= 0 && (px != lastX || py != lastY)) {
-                    queue.offer("m " + (px - lastX) + " " + (py - lastY));
+                if (!sizeSent) {
+                    android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                    ((android.view.WindowManager) s.getSystemService(Context.WINDOW_SERVICE))
+                            .getDefaultDisplay().getRealMetrics(dm);
+                    queue.offer("s " + dm.widthPixels + " " + dm.heightPixels);
+                    sizeSent = true;
                 }
+                if (px != lastX || py != lastY) queue.offer("a " + px + " " + py);
                 lastX = px;
                 lastY = py;
                 return true;
@@ -514,6 +535,7 @@ public final class AdInput {
         keysOk = hello.contains("keys=1");
         via = how;
         lastX = lastY = -1;
+        sizeSent = false;
         ready = true;
         Log.d(TAG, "helper via " + how + ": " + hello);
         return true;
