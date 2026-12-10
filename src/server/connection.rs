@@ -2127,6 +2127,15 @@ impl Connection<'_> {
         if !platform_additions.is_empty() {
             pi.platform_additions = serde_json::to_string(&platform_additions).unwrap_or("".into());
         }
+        // RustDeskAD #106: input methods of this TV box (AdInput.describe) for the remote's list
+        #[cfg(target_os = "android")]
+        if let Ok(v) = scrap::android::call_main_service_get_by_name("rdad_input") {
+            if !v.is_empty() {
+                let mut additions = serde_json::Map::new();
+                additions.insert("rdad_input".into(), json!(v));
+                pi.platform_additions = serde_json::to_string(&additions).unwrap_or_default();
+            }
+        }
 
         if self.is_port_forward() {
             pi.features = Some(Features {

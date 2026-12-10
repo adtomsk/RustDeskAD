@@ -107,6 +107,7 @@ class MainService : Service() {
             "is_start" -> {
                 isStart.toString()
             }
+            "rdad_input" -> AdInput.describe(this)  // RustDeskAD #106
             else -> ""
         }
     }

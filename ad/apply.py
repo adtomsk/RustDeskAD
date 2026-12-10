@@ -389,6 +389,101 @@ MIGRATIONS += [
     ('flutter/lib/common.dart', OVERLAY_SIZE_V1, OVERLAY_SIZE),
 ]
 
+# #106 (11.12.2026, план владельца 09.12): «выпадающий список способов ввода в экранном пульте: зелёные —
+# доступные, серые — недоступные». Приставка сообщает способы при подключении (Rust: platform_additions
+# «rdad_input» ← MainService.rustGetByName → AdInput.describe: {"avail":[…],"rec":n,"mode":n,"via":"su|adb|"}),
+# выбор уходит на приставку отпусканием кнопки мыши «вперёд» с x = код способа (0 Авто, 1 Root, 2 ADB,
+# 3 Спецвозможности); upstream на Android эту кнопку не использует, AdInput.onMouse её перехватывает.
+REMOTE_UI_V2 = REMOTE_UI
+REMOTE_FIELDS_OLD = '  final VoidCallback? onVolumeDown;\n\n'
+REMOTE_FIELDS_NEW = '''  final VoidCallback? onVolumeDown;
+  // RustDeskAD #106: input methods of the TV box (JSON from platform_additions) and the choice callback
+  final String? inputInfo;
+  final void Function(int mode)? onInputMode;
+  static final ValueNotifier<int> _inputMode = ValueNotifier<int>(-1);
+  static const List<String> _inputNames = ['Авто', 'Root', 'ADB', 'Спецвозможности'];
+
+  Widget _inputMenu() {
+    Map<String, dynamic> info = {};
+    try {
+      info = jsonDecode(inputInfo ?? '') as Map<String, dynamic>;
+    } catch (_) {}
+    final avail = ((info['avail'] as List?) ?? const []).map((e) => e as int).toSet();
+    final rec = info['rec'] as int? ?? 0;
+    final infoMode = info['mode'] as int? ?? 0;
+    return ValueListenableBuilder<int>(
+        valueListenable: _inputMode,
+        builder: (_, chosen, __) {
+          final cur = chosen >= 0 ? chosen : infoMode;
+          return PopupMenuButton<int>(
+            tooltip: 'Способ ввода',
+            color: Colors.black87,
+            onSelected: (m) {
+              _inputMode.value = m;
+              onInputMode?.call(m);
+            },
+            itemBuilder: (_) => [
+              for (var i = 0; i < _inputNames.length; i++)
+                PopupMenuItem<int>(
+                  value: i,
+                  enabled: avail.contains(i),
+                  child: Text(
+                      '${i == cur ? '✓ ' : '   '}${_inputNames[i]}${i == rec ? ' (рекомендуется)' : ''}',
+                      style: TextStyle(
+                          color: avail.contains(i) ? Colors.lightGreenAccent : Colors.grey)),
+                ),
+            ],
+            child: Text('Ввод: ${_inputNames[cur.clamp(0, _inputNames.length - 1)]} ▾',
+                style: TextStyle(color: Colors.white, fontSize: 13 * scale)),
+          );
+        });
+  }
+
+'''
+REMOTE_MENU_ROW = '''                        if (inputInfo != null && inputInfo!.isNotEmpty) _inputMenu(),
+'''
+assert REMOTE_UI_V2.count(REMOTE_FIELDS_OLD) == 1 and REMOTE_UI_V2.count(REMOTE_MEDIA_ROW) == 1
+REMOTE_UI = REMOTE_UI_V2.replace(REMOTE_FIELDS_OLD, REMOTE_FIELDS_NEW).replace(
+    REMOTE_MEDIA_ROW, REMOTE_MEDIA_ROW + REMOTE_MENU_ROW)
+OVERLAY_SIZE_V2 = OVERLAY_SIZE
+OVERLAY_SIZE = '    const double overlayW = 180;  // RustDeskAD: on-screen TV remote\n    const double overlayH = 360;\n'
+OVERLAY_CTOR_V1 = '      this.onHidePressed,\n      this.onKeyPressed,\n      this.onVolumeUp,\n      this.onVolumeDown,\n'
+OVERLAY_CTOR = OVERLAY_CTOR_V1 + '      this.inputInfo,\n      this.onInputMode,\n'
+OVERLAY_IMPORT_OLD = "import 'package:auto_size_text/auto_size_text.dart';\n"
+OVERLAY_IMPORT_NEW = "import 'dart:convert';  // RustDeskAD #106\n" + OVERLAY_IMPORT_OLD
+COMMON_ARGS_V1 = ('      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'
+                  '      onVolumeUp: session.inputModel.onMobileVolumeUp,\n'
+                  '      onVolumeDown: session.inputModel.onMobileVolumeDown,\n')
+COMMON_ARGS = COMMON_ARGS_V1 + (
+    "      inputInfo: session.ffiModel.pi.platformAdditions['rdad_input']?.toString(),\n"
+    "      onInputMode: (m) => bind.sessionSendMouse(\n"
+    "          sessionId: session.sessionId,\n"
+    "          msg: json.encode({'type': 'up', 'buttons': 'forward', 'x': '$m', 'y': '0'})),\n")
+MIGRATIONS += [
+    (OVERLAY, REMOTE_UI_V2, REMOTE_UI),
+    ('flutter/lib/common.dart', OVERLAY_SIZE_V2, OVERLAY_SIZE),
+    (OVERLAY, OVERLAY_CTOR_V1, OVERLAY_CTOR),
+    ('flutter/lib/common.dart', COMMON_ARGS_V1, COMMON_ARGS),
+]
+# Rust: способы ввода приставки в platform_additions (на Android upstream их не заполняет)
+CONN_RS = 'src/server/connection.rs'
+CONN_ADDITIONS_OLD = ('        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]\n'
+                      '        if !platform_additions.is_empty() {\n'
+                      '            pi.platform_additions = serde_json::to_string(&platform_additions).unwrap_or("".into());\n'
+                      '        }\n')
+CONN_ADDITIONS_NEW = CONN_ADDITIONS_OLD + (
+    '        // RustDeskAD #106: input methods of this TV box (AdInput.describe) for the remote\'s list\n'
+    '        #[cfg(target_os = "android")]\n'
+    '        if let Ok(v) = scrap::android::call_main_service_get_by_name("rdad_input") {\n'
+    '            if !v.is_empty() {\n'
+    '                let mut additions = serde_json::Map::new();\n'
+    '                additions.insert("rdad_input".into(), json!(v));\n'
+    '                pi.platform_additions = serde_json::to_string(&additions).unwrap_or_default();\n'
+    '            }\n'
+    '        }\n')
+SERVICE_GET_OLD = '            "is_start" -> {\n                isStart.toString()\n            }\n'
+SERVICE_GET_NEW = SERVICE_GET_OLD + '            "rdad_input" -> AdInput.describe(this)  // RustDeskAD #106\n'
+
 # Запуск службы без вопроса о папке журналов (09.12.2026, #104, просьба владельца «чтоб не просила»):
 # upstream 1.5.3 при каждом запуске просит выбрать Android → media через системный проводник (SAF). На Dune
 # вместо DocumentsUI сторонний TV File Picker — выбор не принимается, каждый раз ошибка. Не спрашиваем:
@@ -534,19 +629,16 @@ REPLACEMENTS = [
      DPAD_FUNC + '    private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {\n'),
     # экранный пульт (07.12.2026, просьба владельца «прям имитацией пульта»): крестовина + ОК,
     # Назад/Домой, громкость, Недавние, скрыть — вместо панели «Назад/Домой/Недавние» (ПК и телефон)
-    (OVERLAY,
-     '      this.onHidePressed,\n',
-     '      this.onHidePressed,\n      this.onKeyPressed,\n      this.onVolumeUp,\n      this.onVolumeDown,\n'),
+    (OVERLAY, '      this.onHidePressed,\n', OVERLAY_CTOR),
+    (OVERLAY, OVERLAY_IMPORT_OLD, OVERLAY_IMPORT_NEW),
     (OVERLAY,
      '  final VoidCallback? onHidePressed;\n\n  @override\n  Widget build(BuildContext context) {\n'
      '    return Draggable(\n',
      REMOTE_UI),
     ('flutter/lib/common.dart', OVERLAY_SIZE_OLD, OVERLAY_SIZE),
-    ('flutter/lib/common.dart',
-     '      onHidePressed: onHide,\n',
-     '      onHidePressed: onHide,\n      onKeyPressed: (k) => session.inputModel.inputKey(k),\n'
-     '      onVolumeUp: session.inputModel.onMobileVolumeUp,\n'
-     '      onVolumeDown: session.inputModel.onMobileVolumeDown,\n'),
+    ('flutter/lib/common.dart', '      onHidePressed: onHide,\n', COMMON_ARGS),
+    (CONN_RS, CONN_ADDITIONS_OLD, CONN_ADDITIONS_NEW),
+    (MAIN_SERVICE, SERVICE_GET_OLD, SERVICE_GET_NEW),
 ]
 
 # Версия RustDeskAD (решение владельца 07.12.2026): версия upstream + 4-я цифра — номер нашей сборки,

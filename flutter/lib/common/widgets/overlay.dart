@@ -1,3 +1,4 @@
+import 'dart:convert';  // RustDeskAD #106
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:debounce_throttle/debounce_throttle.dart';
 import 'package:flutter/material.dart';
@@ -179,6 +180,8 @@ class DraggableMobileActions extends StatelessWidget {
       this.onKeyPressed,
       this.onVolumeUp,
       this.onVolumeDown,
+      this.inputInfo,
+      this.onInputMode,
       required this.position,
       required this.width,
       required this.height,
@@ -196,6 +199,47 @@ class DraggableMobileActions extends StatelessWidget {
   final void Function(String key)? onKeyPressed;
   final VoidCallback? onVolumeUp;
   final VoidCallback? onVolumeDown;
+  // RustDeskAD #106: input methods of the TV box (JSON from platform_additions) and the choice callback
+  final String? inputInfo;
+  final void Function(int mode)? onInputMode;
+  static final ValueNotifier<int> _inputMode = ValueNotifier<int>(-1);
+  static const List<String> _inputNames = ['Авто', 'Root', 'ADB', 'Спецвозможности'];
+
+  Widget _inputMenu() {
+    Map<String, dynamic> info = {};
+    try {
+      info = jsonDecode(inputInfo ?? '') as Map<String, dynamic>;
+    } catch (_) {}
+    final avail = ((info['avail'] as List?) ?? const []).map((e) => e as int).toSet();
+    final rec = info['rec'] as int? ?? 0;
+    final infoMode = info['mode'] as int? ?? 0;
+    return ValueListenableBuilder<int>(
+        valueListenable: _inputMode,
+        builder: (_, chosen, __) {
+          final cur = chosen >= 0 ? chosen : infoMode;
+          return PopupMenuButton<int>(
+            tooltip: 'Способ ввода',
+            color: Colors.black87,
+            onSelected: (m) {
+              _inputMode.value = m;
+              onInputMode?.call(m);
+            },
+            itemBuilder: (_) => [
+              for (var i = 0; i < _inputNames.length; i++)
+                PopupMenuItem<int>(
+                  value: i,
+                  enabled: avail.contains(i),
+                  child: Text(
+                      '${i == cur ? '✓ ' : '   '}${_inputNames[i]}${i == rec ? ' (рекомендуется)' : ''}',
+                      style: TextStyle(
+                          color: avail.contains(i) ? Colors.lightGreenAccent : Colors.grey)),
+                ),
+            ],
+            child: Text('Ввод: ${_inputNames[cur.clamp(0, _inputNames.length - 1)]} ▾',
+                style: TextStyle(color: Colors.white, fontSize: 13 * scale)),
+          );
+        });
+  }
 
   Widget _remoteButton(IconData icon, VoidCallback? onPressed, {double size = 26}) => IconButton(
       color: Colors.white,
@@ -256,6 +300,7 @@ class DraggableMobileActions extends StatelessWidget {
                               _remoteButton(Icons.play_arrow, () => onKeyPressed?.call('VK_PAUSE')),
                               _remoteButton(Icons.fast_forward, () => onKeyPressed?.call('VK_NEXT')),
                             ]),
+                        if (inputInfo != null && inputInfo!.isNotEmpty) _inputMenu(),
                       ],
                     ),
                   )));

@@ -116,6 +116,11 @@ public final class AdInput {
      */
     public static boolean onMouse(AccessibilityService s, int mask, int x, int y, int scale) {
         if (!isTv(s)) return false;
+        if ((mask & 7) == 2 && (mask >> 3) == 16) {  // #106: "forward" button up = input method chosen, x = mode
+            setMode(s, x);
+            return true;
+        }
+        if (mode(s) == MODE_A11Y) return false;
         if (!ready) watchScreen(s);
         ensure(s);
         if (!ready || !mouseOk) return false;
@@ -219,6 +224,63 @@ public final class AdInput {
     }
 
     /** Called when the session ends (no peers): the helper and the virtual mouse go away. */
+    // ---- input method (#106): chosen in the remote's list, kept in the app's preferences ----
+
+    public static final int MODE_AUTO = 0, MODE_SU = 1, MODE_ADB = 2, MODE_A11Y = 3;
+    private static final String PREFS = "rustdeskad_input", PREF_MODE = "mode";
+    private static volatile int mode = -1;
+
+    static int mode(Context c) {
+        if (mode < 0) {
+            try {
+                mode = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(PREF_MODE, MODE_AUTO);
+            } catch (Throwable t) {
+                mode = MODE_AUTO;
+            }
+        }
+        return mode;
+    }
+
+    static void setMode(Context c, int m) {
+        if (m < MODE_AUTO || m > MODE_A11Y || m == mode(c)) return;
+        mode = m;
+        try {
+            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(PREF_MODE, m).apply();
+        } catch (Throwable ignored) {
+        }
+        Log.d(TAG, "input method: " + m);
+        stop();  // the next input starts the helper the new way (or not at all for accessibility)
+        lastFail = 0;
+    }
+
+    private static boolean hasSu() {
+        for (String p : SU_PATHS) {
+            if (new File(p).exists()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * For the remote's list (Rust puts it into platform_additions "rdad_input" at connect): available methods,
+     * the recommended one, the chosen one, how the helper runs now. "" on non-TV devices (no list).
+     */
+    public static String describe(Context c) {
+        try {
+            if (!isTv(c)) return "";
+            boolean su = hasSu();
+            boolean adb = Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1;
+            StringBuilder avail = new StringBuilder("0");
+            if (su) avail.append(",1");
+            if (adb) avail.append(",2");
+            avail.append(",3");
+            int rec = su ? MODE_SU : adb ? MODE_ADB : MODE_A11Y;
+            return "{\"v\":1,\"avail\":[" + avail + "],\"rec\":" + rec + ",\"mode\":" + mode(c)
+                    + ",\"via\":\"" + via() + "\"}";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static void stop() {
         synchronized (AdInput.class) {
             ready = false;
@@ -232,6 +294,7 @@ public final class AdInput {
     // ---- start ----
 
     private static void ensure(Context c) {
+        if (mode(c) == MODE_A11Y) return;
         if (ready || starting) return;
         if (lastFail != 0 && SystemClock.uptimeMillis() - lastFail < RETRY_MS) return;
         synchronized (AdInput.class) {
@@ -242,7 +305,8 @@ public final class AdInput {
         Thread t = new Thread(() -> {
             boolean ok = false;
             try {
-                ok = startSu(app) || startAdb(app);
+                int m = mode(app);
+                ok = (m != MODE_ADB && startSu(app)) || (m != MODE_SU && startAdb(app));
             } catch (Throwable e) {
                 Log.d(TAG, "helper start failed: " + e);
             }
