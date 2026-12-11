@@ -83,6 +83,9 @@ public final class AdInput {
     // #106 (hall 11.12): Android accelerates the mouse (500..3000 px/s, x3), absolute targets drift; the
     // client's relative mode (type 5, its own cursor hidden) leaves only the box cursor — no mismatch
     private static boolean relative;
+    // #106 (owner 11.12, build 27): the plain (absolute) mouse is off by default on TV — the client's
+    // relative mode or a phone touchpad drives the box; the "plain mouse" icon (x 105/104) turns it on
+    private static volatile boolean absOn;
     private static final int MAX_REL = 10000;  // kMaxRelativeMouseDelta of the client
     private static boolean leftAsOk;
     private static long middleDownAt;
@@ -194,6 +197,14 @@ public final class AdInput {
         if ((mask & 7) == 2 && (mask >> 3) == 16) {  // #106: "forward" button up = command from the remote:
             if (x == MOUSE_OFF || x == MOUSE_ON) {     // x 100/101 = "Мышь" toggle, x 0..3 = input method
                 setMouse(x == MOUSE_ON);
+            } else if (x == ABS_OFF || x == ABS_ON) {  // x 104/105 = "plain mouse" icon
+                absOn = x == ABS_ON;
+                if (absOn) {
+                    queue.offer("h");  // the tracked position is unknown: re-park
+                    lastX = lastY = -1;
+                } else {
+                    queue.offer("b 0");
+                }
             } else if (x == KBD_OFF || x == KBD_ON) {  // x 102/103 = "Клавиатура" toggle
                 setKeyboard(s, x == KBD_ON);
             } else {
@@ -217,9 +228,10 @@ public final class AdInput {
             case 0: {  // move (with or without buttons held): absolute target, the helper tracks the cursor
                 if (relative) {  // back from the relative mode: the tracked position is unknown
                     relative = false;
-                    queue.offer("h");
+                    if (absOn) queue.offer("h");
                     lastX = lastY = -1;
                 }
+                if (!absOn) return true;  // plain mouse off: own cursor of the client does not drive the box
                 int px = Math.max(0, x) * scale, py = Math.max(0, y) * scale;
                 if (!sizeSent) {
                     android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -234,6 +246,9 @@ public final class AdInput {
                 return true;
             }
             case 1:  // button down
+                // plain mouse off: the left click of the client's own cursor is not ours (right = Back and
+                // middle = Home/Recents of the remote stay)
+                if (!relative && !absOn && buttons == 1) return true;
                 if (buttons == 1) {
                     // Google TV launcher and similar ignore mouse clicks but follow the hover focus: click = OK
                     leftAsOk = isLauncher(s);
@@ -247,6 +262,10 @@ public final class AdInput {
                 }
                 return false;
             case 2:  // button up
+                if (!relative && !absOn && buttons == 1) {  // release a press that may have started before
+                    if (leftAsOk) leftAsOk = false; else queue.offer("b 0");
+                    return true;
+                }
                 if (buttons == 1) {
                     queue.offer(leftAsOk ? "k 23" : "b 0");
                     leftAsOk = false;
@@ -324,7 +343,7 @@ public final class AdInput {
     // ---- input method (#106): chosen in the remote's list, kept in the app's preferences ----
 
     public static final int MODE_AUTO = 0, MODE_SU = 1, MODE_ADB = 2, MODE_A11Y = 3;
-    static final int MOUSE_OFF = 100, MOUSE_ON = 101, KBD_OFF = 102, KBD_ON = 103;
+    static final int MOUSE_OFF = 100, MOUSE_ON = 101, KBD_OFF = 102, KBD_ON = 103, ABS_OFF = 104, ABS_ON = 105;
     private static final String PREFS = "rustdeskad_input", PREF_MODE = "mode";
     private static volatile int mode = -1;
 
@@ -385,6 +404,8 @@ public final class AdInput {
     /** Session over: helper, virtual mouse, debugging and the own keyboard go back. */
     public static void stop() {
         kbdWanted = false;
+        absOn = false;
+        relative = false;
         final Context c = appCtx;
         if (c != null) {
             Thread t = new Thread(() -> restoreIme(c), "RustDeskAD-ime-restore");

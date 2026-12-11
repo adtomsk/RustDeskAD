@@ -1622,6 +1622,12 @@ String translate(String name) {
 // RustDeskAD #103: shown name of the app (APP_NAME stays RustDesk: settings dir, paths, service)
 String rdadBrand(String s) => s.replaceAll(RegExp(r'RustDesk(?![A-Za-z])'), 'RustDeskAD');
 
+// RustDeskAD #106: "plain mouse" (absolute) chosen for this TV connection; TV = the box sent rdad_input
+final RxBool rdadAbsMouse = false.obs;
+String rdadAbsFor = '';
+bool rdadAbsOn(String? info) => rdadAbsMouse.value && rdadAbsFor == (info ?? '');
+bool rdadIsTv(FFI ffi) => ffi.ffiModel.pi.platformAdditions['rdad_input'] != null;
+
 // This function must be kept the same as the one in rust and sciter code.
 // rust: libs/hbb_common/src/config.rs -> option2bool()
 // sciter: Does not have the function, but it should be kept the same.

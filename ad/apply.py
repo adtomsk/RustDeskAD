@@ -710,6 +710,109 @@ REL_HINT = '''          // RustDeskAD #106: visible hint while relative mouse mo
                                       color: Colors.white70, fontSize: 14))))
                       : const SizedBox.shrink()))),
 '''
+# Сборка 27 (11.12, владелец: «в виндусе мышь не активна, включается после нажатия на кнопку»; «на телефоне
+# обычное касание работает ужасно… отключим»; «рядом с иконкой мыши заведем вторую»): на ТВ-приставке
+# обычная (абсолютная) мышь по умолчанию выключена (AdInput.absOn, x 105/104 — второй значок «стрелка»,
+# только ПК); ПК — относительный режим только по значку мыши, надпись «мышь выключена»; телефон — тачпад
+# включается сам при подключении к ТВ-приставке, значка мыши на телефоне нет.
+RDAD_ABS_ANCHOR = '// This function must be kept the same as the one in rust and sciter code.\n'
+RDAD_ABS = '''
+// RustDeskAD #106: "plain mouse" (absolute) chosen for this TV connection; TV = the box sent rdad_input
+final RxBool rdadAbsMouse = false.obs;
+String rdadAbsFor = '';
+bool rdadAbsOn(String? info) => rdadAbsMouse.value && rdadAbsFor == (info ?? '');
+bool rdadIsTv(FFI ffi) => ffi.ffiModel.pi.platformAdditions['rdad_input'] != null;
+'''
+REMOTE_UI_V5 = REMOTE_UI
+REMOTE_MOUSE_FIELDS_V5 = REMOTE_MOUSE_FIELDS_V4.replace(
+    '    if (rel == null || toggle == null) return const SizedBox.shrink();\n',
+    '    if (!isDesktop || rel == null || toggle == null) return const SizedBox.shrink();  // phone: always touchpad\n'
+) + '''  Widget _absToggle() {
+    if (!isDesktop || onInputMode == null) return const SizedBox.shrink();
+    return Obx(() {
+      final on = rdadAbsOn(inputInfo);
+      return IconButton(
+          tooltip: on
+              ? 'Обычная мышь включена (на ТВ неточно; нажать — выключить)'
+              : 'Обычная мышь (на ТВ неточно)',
+          color: on ? Colors.lightGreenAccent : Colors.white,
+          splashRadius: kDesktopIconButtonSplashRadius,
+          iconSize: 22 * scale,
+          icon: const Icon(Icons.near_me),
+          onPressed: () {
+            rdadAbsFor = inputInfo ?? '';
+            rdadAbsMouse.value = !on;
+            onInputMode?.call(on ? 104 : 105);
+          });
+    });
+  }
+
+'''
+assert '!isDesktop || rel == null' in REMOTE_MOUSE_FIELDS_V5
+REMOTE_MENU_ROW_V4 = REMOTE_MENU_ROW_V3.replace('children: [_mouseToggle()]),', 'children: [_mouseToggle(), _absToggle()]),')
+assert REMOTE_UI_V5.count(REMOTE_MOUSE_FIELDS_V4) == 1 and REMOTE_UI_V5.count(REMOTE_MENU_ROW_V3) == 1
+REMOTE_UI = REMOTE_UI_V5.replace(REMOTE_MOUSE_FIELDS_V4, REMOTE_MOUSE_FIELDS_V5).replace(
+    REMOTE_MENU_ROW_V3, REMOTE_MENU_ROW_V4)
+MIGRATIONS += [(OVERLAY, REMOTE_UI_V5, REMOTE_UI)]
+REL_HINT_V1 = REL_HINT
+REL_HINT = '''          // RustDeskAD #106: visible hint while relative mouse mode is on; TV box: plain mouse is off
+          Positioned(
+              top: 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                  child: Obx(() {
+                final rel = _ffi.inputModel.relativeMouseMode.value;
+                final tv = _ffi.ffiModel.pi.isSet.value && rdadIsTv(_ffi);
+                final abs = rdadAbsOn(
+                    _ffi.ffiModel.pi.platformAdditions['rdad_input']?.toString());
+                final text = rel
+                    ? 'Мышь управляет приставкой · выход: ${isMacOS ? 'Cmd+G' : 'Ctrl+Alt'}'
+                    : (tv && !abs ? 'Мышь выключена · включить — значок мыши в пульте' : '');
+                if (text.isEmpty) return const SizedBox.shrink();
+                return Center(
+                    child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.45),
+                            borderRadius: BorderRadius.circular(8)),
+                        child: Text(text,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 14))));
+              }))),
+'''
+MIGRATIONS += [(DESKTOP_REMOTE_PAGE, REL_HINT_V1, REL_HINT)]
+MOBILE_HINT_V1 = MOBILE_HINT
+MOBILE_HINT = '''        // RustDeskAD #106: TV box — the phone is a touchpad (relative mode turns on by itself), with a hint
+        Positioned(
+            top: 8,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(child: Obx(() {
+              final rel = gFFI.inputModel.relativeMouseMode.value;
+              final tv = gFFI.ffiModel.pi.isSet.value && rdadIsTv(gFFI);
+              if (tv && !rel && gFFI.inputModel.isRelativeMouseModeSupported) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!gFFI.inputModel.relativeMouseMode.value) {
+                    gFFI.inputModel.setRelativeMouseMode(true);
+                  }
+                });
+              }
+              if (!rel) return const SizedBox.shrink();
+              return Center(
+                  child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          borderRadius: BorderRadius.circular(8)),
+                      child: const Text('Палец — тачпад',
+                          style: TextStyle(
+                              color: Colors.white70, fontSize: 13))));
+            }))),
+'''
+MIGRATIONS += [(MOBILE_REMOTE_PAGE, MOBILE_HINT_V1, MOBILE_HINT)]
 # Rust: способы ввода приставки в platform_additions (на Android upstream их не заполняет)
 CONN_RS = 'src/server/connection.rs'
 CONN_ADDITIONS_OLD = ('        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]\n'
@@ -1064,6 +1167,7 @@ PASTE_BUTTON = """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn 
 REPLACEMENTS += [(DESKTOP_TOOLBAR, PASTE_ANCHOR, PASTE_BUTTON + PASTE_ANCHOR)]
 REPLACEMENTS += [(DESKTOP_REMOTE_PAGE, REL_HINT_ANCHOR, REL_HINT_ANCHOR + REL_HINT)]
 REPLACEMENTS += MOBILE_REL + [(MOBILE_REMOTE_PAGE, MOBILE_HINT_ANCHOR, MOBILE_HINT_ANCHOR + MOBILE_HINT)]
+REPLACEMENTS += [('flutter/lib/common.dart', RDAD_ABS_ANCHOR, RDAD_ABS.lstrip('\n') + '\n' + RDAD_ABS_ANCHOR)]
 
 MAIN_ACTIVITY = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt'
 SERVER_PAGE = 'flutter/lib/mobile/pages/server_page.dart'

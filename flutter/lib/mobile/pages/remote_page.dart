@@ -719,25 +719,33 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   // stack. The mouse-mode virtual mouse stays inside the region: see getBodyForMobile.
   Widget withKeyHelpTools(Widget body) => Stack(children: [
         Positioned.fill(child: body),
-        // RustDeskAD #106: visible hint while relative mouse mode is on
+        // RustDeskAD #106: TV box — the phone is a touchpad (relative mode turns on by itself), with a hint
         Positioned(
             top: 8,
             left: 0,
             right: 0,
-            child: IgnorePointer(
-                child: Obx(() => gFFI.inputModel.relativeMouseMode.value
-                    ? Center(
-                        child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 5),
-                            decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.45),
-                                borderRadius: BorderRadius.circular(8)),
-                            child: const Text(
-                                'Палец — тачпад · выход: значок мыши в пульте',
-                                style: TextStyle(
-                                    color: Colors.white70, fontSize: 13))))
-                    : const SizedBox.shrink()))),
+            child: IgnorePointer(child: Obx(() {
+              final rel = gFFI.inputModel.relativeMouseMode.value;
+              final tv = gFFI.ffiModel.pi.isSet.value && rdadIsTv(gFFI);
+              if (tv && !rel && gFFI.inputModel.isRelativeMouseModeSupported) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!gFFI.inputModel.relativeMouseMode.value) {
+                    gFFI.inputModel.setRelativeMouseMode(true);
+                  }
+                });
+              }
+              if (!rel) return const SizedBox.shrink();
+              return Center(
+                  child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          borderRadius: BorderRadius.circular(8)),
+                      child: const Text('Палец — тачпад',
+                          style: TextStyle(
+                              color: Colors.white70, fontSize: 13))));
+            }))),
         Obx(() {
           final chatKeyboardRequested =
               gFFI.chatModel.softKeyboardRequested.value;

@@ -760,25 +760,32 @@ class _RemotePageState extends State<RemotePage>
                   },
                   inputModel: _ffi.inputModel,
                   child: getBodyForDesktop(context))),
-          // RustDeskAD #106: visible hint while relative mouse mode is on
+          // RustDeskAD #106: visible hint while relative mouse mode is on; TV box: plain mouse is off
           Positioned(
               top: 12,
               left: 0,
               right: 0,
               child: IgnorePointer(
-                  child: Obx(() => _ffi.inputModel.relativeMouseMode.value
-                      ? Center(
-                          child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 6),
-                              decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.45),
-                                  borderRadius: BorderRadius.circular(8)),
-                              child: Text(
-                                  'Мышь управляет приставкой · выход: ${isMacOS ? 'Cmd+G' : 'Ctrl+Alt'}',
-                                  style: const TextStyle(
-                                      color: Colors.white70, fontSize: 14))))
-                      : const SizedBox.shrink()))),
+                  child: Obx(() {
+                final rel = _ffi.inputModel.relativeMouseMode.value;
+                final tv = _ffi.ffiModel.pi.isSet.value && rdadIsTv(_ffi);
+                final abs = rdadAbsOn(
+                    _ffi.ffiModel.pi.platformAdditions['rdad_input']?.toString());
+                final text = rel
+                    ? 'Мышь управляет приставкой · выход: ${isMacOS ? 'Cmd+G' : 'Ctrl+Alt'}'
+                    : (tv && !abs ? 'Мышь выключена · включить — значок мыши в пульте' : '');
+                if (text.isEmpty) return const SizedBox.shrink();
+                return Center(
+                    child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.45),
+                            borderRadius: BorderRadius.circular(8)),
+                        child: Text(text,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 14))));
+              }))),
           Stack(
             children: [
               _ffi.ffiModel.pi.isSet.isTrue &&

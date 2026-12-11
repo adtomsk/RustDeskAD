@@ -213,7 +213,7 @@ class DraggableMobileActions extends StatelessWidget {
   Widget _mouseToggle() {
     final rel = relativeMouse;
     final toggle = onRelativeMouse;
-    if (rel == null || toggle == null) return const SizedBox.shrink();
+    if (!isDesktop || rel == null || toggle == null) return const SizedBox.shrink();  // phone: always touchpad
     return Obx(() => IconButton(
         tooltip: rel.value
             ? 'Мышь управляет приставкой (выход: Ctrl+Alt)'
@@ -226,6 +226,26 @@ class DraggableMobileActions extends StatelessWidget {
           onInputMode?.call(101);
           toggle();
         }));
+  }
+
+  Widget _absToggle() {
+    if (!isDesktop || onInputMode == null) return const SizedBox.shrink();
+    return Obx(() {
+      final on = rdadAbsOn(inputInfo);
+      return IconButton(
+          tooltip: on
+              ? 'Обычная мышь включена (на ТВ неточно; нажать — выключить)'
+              : 'Обычная мышь (на ТВ неточно)',
+          color: on ? Colors.lightGreenAccent : Colors.white,
+          splashRadius: kDesktopIconButtonSplashRadius,
+          iconSize: 22 * scale,
+          icon: const Icon(Icons.near_me),
+          onPressed: () {
+            rdadAbsFor = inputInfo ?? '';
+            rdadAbsMouse.value = !on;
+            onInputMode?.call(on ? 104 : 105);
+          });
+    });
   }
 
   Widget _inputMenu() {
@@ -327,7 +347,7 @@ class DraggableMobileActions extends StatelessWidget {
                         if (inputInfo != null && inputInfo!.isNotEmpty)
                           Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [_mouseToggle()]),
+                              children: [_mouseToggle(), _absToggle()]),
                       ],
                     ),
                   )));
