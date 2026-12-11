@@ -290,6 +290,24 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                "rustdeskad_is_tv" -> result.success(packageManager.hasSystemFeature(
+                    android.content.pm.PackageManager.FEATURE_LEANBACK
+                ))
+                "rustdeskad_help_open" -> {
+                    val tv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+                    if (!tv) {
+                        result.success(false)
+                    } else {
+                        RustDeskHelpActivity.rememberId(this, call.arguments as? String)
+                        startActivity(Intent(this, RustDeskHelpActivity::class.java))
+                        result.success(true)
+                    }
+                }
+                "rustdeskad_help_id" -> {
+                    val tv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+                    if (tv) RustDeskHelpActivity.rememberId(this, call.arguments as? String)
+                    result.success(tv)
+                }
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

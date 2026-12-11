@@ -29,6 +29,28 @@ public class AdIme extends InputMethodService {
     }
 
     @Override
+    public void onStartInput(android.view.inputmethod.EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        // left current without a remote session (app restarted, session lost): give the box its keyboard back
+        if (!AdInput.kbdWanted) {
+            String prev = AdInput.imePrev(this);
+            if (prev != null) switchBack(prev);
+        }
+    }
+
+    /** Switch to the keyboard that was current before ours (allowed to the current IME, API 28+). */
+    static boolean switchBack(final String prev) {
+        final AdIme i = instance;
+        if (i == null || android.os.Build.VERSION.SDK_INT < 28) return false;
+        return main.post(() -> {
+            try {
+                i.switchInputMethod(prev);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    @Override
     public boolean onEvaluateInputViewShown() {
         return false;  // nothing on the TV screen: text comes from the remote
     }

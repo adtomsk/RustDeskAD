@@ -715,7 +715,15 @@ UPDATE_ME_NEW = ('    // RustDeskAD #111: update from our fork releases: the exe
                  + UPDATE_ME_OLD)
 
 # (файл, было, стало)
+FLOATING_SERVICE = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/FloatingWindowService.kt'
+
 REPLACEMENTS = [
+    (FLOATING_SERVICE, '    @SuppressLint("ClickableViewAccessibility")\n    private fun createView(windowManager: WindowManager) {\n',
+     '    private val isTvOverlay by lazy {\n        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)\n    }\n\n    private fun createTvDot(windowManager: WindowManager) {\n        val dp = resources.displayMetrics.density\n        val size = (8 * dp + 0.5f).toInt().coerceAtLeast(1)\n        val inset = (24 * dp + 0.5f).toInt()\n        floatingView.background = android.graphics.drawable.GradientDrawable().apply {\n            shape = android.graphics.drawable.GradientDrawable.OVAL\n            setColor(0x99FFFFFF.toInt())\n        }\n        floatingView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO\n        layoutParams = WindowManager.LayoutParams(\n            size, size,\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)\n                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY\n            else WindowManager.LayoutParams.TYPE_PHONE,\n            FLAG_LAYOUT_IN_SCREEN or FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,\n            PixelFormat.TRANSLUCENT\n        ).apply {\n            gravity = Gravity.TOP or Gravity.RIGHT\n            x = inset\n            y = inset\n        }\n        keepScreenOn = when (FFI.getLocalOption("keep-screen-on").lowercase()) {\n            "never" -> KeepScreenOn.NEVER\n            "service-on" -> KeepScreenOn.SERVICE_ON\n            else -> KeepScreenOn.DURING_CONTROLLED\n        }\n        updateKeepScreenOnLayoutParams()\n        windowManager.addView(floatingView, layoutParams)\n        viewCreated = true\n    }\n\n    @SuppressLint("ClickableViewAccessibility")\n    private fun createView(windowManager: WindowManager) {\n'),
+    (FLOATING_SERVICE, '        floatingView = ImageView(this)\n        viewCreated = true\n',
+     '        floatingView = ImageView(this)\n        if (isTvOverlay) {\n            createTvDot(windowManager)\n            return\n        }\n        viewCreated = true\n'),
+    (FLOATING_SERVICE, '        super.onConfigurationChanged(newConfig)\n',
+     '        super.onConfigurationChanged(newConfig)\n        if (isTvOverlay) return\n'),
     ('libs/hbb_common/src/config.rs',
      'pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];',
      f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{ID_SERVER}"];'),
@@ -888,6 +896,146 @@ REPLACEMENTS += [
     ('flutter/android/app/src/main/AndroidManifest.xml', MANIFEST_IME_OLD, MANIFEST_IME_NEW),
     (PROGUARD, PROGUARD_OLD, PROGUARD_NEW),
     (MAIN_SERVICE, STOP_HOOK_OLD, STOP_HOOK_NEW),
+]
+
+# Do not log input payloads or accessibility nodes: both can contain private text.
+REPLACEMENTS += [
+    (INPUT_SERVICE, '        Log.d(logTag, "onKeyEvent $keyEvent textToCommit:$textToCommit")\n',
+     '        // RustDeskAD: omit private input log 1.\n'),
+    (INPUT_SERVICE, '                    Log.d(logTag, "possibleNodes:$possibleNodes")\n',
+     '                    // RustDeskAD: omit private input log 2.\n'),
+    (INPUT_SERVICE, '        Log.d(logTag, "focusInput:$focusInput focusAccessibilityInput:$focusAccessibilityInput rootInActiveWindow:$rootInActiveWindow")\n',
+     '        // RustDeskAD: omit private input log 3.\n'),
+    (INPUT_SERVICE, '        Log.d(logTag, "childFromFocusInput:$childFromFocusInput")\n',
+     '        // RustDeskAD: omit private input log 4.\n'),
+    (INPUT_SERVICE, '        Log.d(logTag, "childFromFocusAccessibilityInput:$childFromFocusAccessibilityInput")\n',
+     '        // RustDeskAD: omit private input log 5.\n'),
+    (INPUT_SERVICE, '        Log.d(logTag, "existing text:$text textToCommit:$textToCommit textSelectionStart:$textSelectionStart textSelectionEnd:$textSelectionEnd")\n',
+     '        // RustDeskAD: omit private input log 6.\n'),
+]
+
+
+# Send plain text only on an explicit desktop click, through the existing session.
+DESKTOP_TOOLBAR = 'flutter/lib/desktop/widgets/remote_toolbar.dart'
+PASTE_ANCHOR = '    toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));\n'
+PASTE_BUTTON = """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn &&
+        pi.platform == kPeerPlatformAndroid) {
+      toolbarItems.add(Obx(() {
+        final ffi = widget.ffi;
+        final model = ffi.ffiModel;
+        if (model.keyboard && !model.viewOnly) {
+          return IconButton(
+            tooltip: 'Вставить текст',
+            icon: const Icon(Icons.content_paste),
+            onPressed: () async {
+              final data = await Clipboard.getData(Clipboard.kTextPlain);
+              final text = data?.text;
+              if (!mounted || widget.ffi != ffi || !model.keyboard ||
+                  model.viewOnly || text == null || text.isEmpty) return;
+              bind.sessionInputString(sessionId: ffi.sessionId, value: text);
+            },
+          );
+        }
+        return const Offstage();
+      }));
+    }
+"""
+REPLACEMENTS += [(DESKTOP_TOOLBAR, PASTE_ANCHOR, PASTE_BUTTON + PASTE_ANCHOR)]
+
+MAIN_ACTIVITY = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt'
+SERVER_PAGE = 'flutter/lib/mobile/pages/server_page.dart'
+HELP_NATIVE_ANCHOR = '            when (call.method) {\n                "init_service" -> {\n'
+HELP_NATIVE = """            when (call.method) {
+                "rustdeskad_is_tv" -> result.success(packageManager.hasSystemFeature(
+                    android.content.pm.PackageManager.FEATURE_LEANBACK
+                ))
+                "rustdeskad_help_open" -> {
+                    val tv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+                    if (!tv) {
+                        result.success(false)
+                    } else {
+                        RustDeskHelpActivity.rememberId(this, call.arguments as? String)
+                        startActivity(Intent(this, RustDeskHelpActivity::class.java))
+                        result.success(true)
+                    }
+                }
+                "rustdeskad_help_id" -> {
+                    val tv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+                    if (tv) RustDeskHelpActivity.rememberId(this, call.arguments as? String)
+                    result.success(tv)
+                }
+                "init_service" -> {
+"""
+HELP_PAGE_ANCHOR = '                        const PermissionChecker(),\n'
+HELP_PAGE = """                        const PermissionChecker(),
+                        if (isAndroid) const _RustDeskAdHelpButton(),
+"""
+HELP_WIDGET_ANCHOR = '\nvoid checkService() async {\n'
+HELP_WIDGET = """
+class _RustDeskAdHelpButton extends StatefulWidget {
+  const _RustDeskAdHelpButton();
+  @override
+  State<_RustDeskAdHelpButton> createState() => _RustDeskAdHelpButtonState();
+}
+
+class _RustDeskAdHelpButtonState extends State<_RustDeskAdHelpButton> {
+  bool _isTv = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _configure();
+  }
+
+  Future<void> _configure() async {
+    try {
+      final tv = await gFFI.invokeMethodWithResult<bool>('rustdeskad_is_tv');
+      if (!mounted || tv != true) return;
+      setState(() => _isTv = true);
+      final id = await bind.mainGetMyId();
+      if (mounted) await gFFI.invokeMethod('rustdeskad_help_id', id);
+    } catch (_) {
+      // Do not log request data or expand visibility on failure.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => !_isTv
+      ? const SizedBox.shrink()
+      : ElevatedButton.icon(
+          icon: const Icon(Icons.help_outline),
+          label: const Text('Позвать на помощь'),
+          onPressed: () async {
+            try {
+              final id = await bind.mainGetMyId();
+              if (mounted) await gFFI.invokeMethod('rustdeskad_help_open', id);
+            } catch (_) {
+              if (mounted) showToast('Не удалось открыть запрос помощи');
+            }
+          },
+        );
+}
+"""
+MANIFEST_PATH = 'flutter/android/app/src/main/AndroidManifest.xml'
+HELP_ACTIVITY_ANCHOR = '    </application>\n'
+HELP_ACTIVITY = """        <activity
+            android:name=".RustDeskHelpActivity"
+            android:banner="@mipmap/tv_banner"
+            android:exported="true"
+            android:label="Позвать на помощь"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+"""
+REPLACEMENTS += [
+    (MAIN_ACTIVITY, HELP_NATIVE_ANCHOR, HELP_NATIVE),
+    (SERVER_PAGE, HELP_PAGE_ANCHOR, HELP_PAGE),
+    (SERVER_PAGE, HELP_WIDGET_ANCHOR, HELP_WIDGET + HELP_WIDGET_ANCHOR),
+    (MANIFEST_PATH, HELP_ACTIVITY_ANCHOR, HELP_ACTIVITY + HELP_ACTIVITY_ANCHOR),
 ]
 
 # каталоги ad/assets, которые копируются поверх одноимённых путей исходников (слияние файлов)

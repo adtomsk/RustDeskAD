@@ -851,6 +851,27 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
             'Y') {
       toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
+    if (!isWeb && widget.ffi.connType == ConnType.defaultConn &&
+        pi.platform == kPeerPlatformAndroid) {
+      toolbarItems.add(Obx(() {
+        final ffi = widget.ffi;
+        final model = ffi.ffiModel;
+        if (model.keyboard && !model.viewOnly) {
+          return IconButton(
+            tooltip: 'Вставить текст',
+            icon: const Icon(Icons.content_paste),
+            onPressed: () async {
+              final data = await Clipboard.getData(Clipboard.kTextPlain);
+              final text = data?.text;
+              if (!mounted || widget.ffi != ffi || !model.keyboard ||
+                  model.viewOnly || text == null || text.isEmpty) return;
+              bind.sessionInputString(sessionId: ffi.sessionId, value: text);
+            },
+          );
+        }
+        return const Offstage();
+      }));
+    }
     toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
     if (!isWeb) {
       toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));

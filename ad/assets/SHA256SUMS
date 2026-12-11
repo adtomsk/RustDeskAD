@@ -1,9 +1,11 @@
 99d3d42a464de8897dc0cff0a4a8863bd5a628471028afc87be0c0f6de8fb951  ./README.txt
+71532ea2714265116a2c63cc3776daad8ce138993023fba0e02967ea9600647c  ./flutter/android/app/src/main/java/com/carriez/flutter_hbb/RustDeskHelpActivity.java
+e2a88c4c9e058ebed862d241927cfb3f3b3c1d11073287656120f54a359622d4  ./flutter/android/app/src/main/java/com/carriez/flutter_hbb/RustDeskHelpSender.java
 02bc8a4f11d0615fdcfebaf0e98d578e4c3b3cd78c714d77f4e00c8dd0656741  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdAdb.java
 441473f1da664526208dc2e0300b9e11c640e1ae31a8e8ea2926cf47f45e83d8  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdCrash.java
-af578881c04d84c4d3477c397c43daa057baa4d44667a66488ad3907d6444bf5  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdHelper.java
-700efa21e026ef36add5e67b85126c1afc489832cd4ac23c4fd0c648647f8079  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdIme.java
-6a1cc657153b27944803065fec586911271ebca08667e6e240abe3d314be4a7b  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdInput.java
+6cf16042112f3c861fa32ccb9b37e57fe79a3b363f60bd1f06775ca13892fb6d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdHelper.java
+2214c6544b7f4f09db413926bb1bcf2be18a7683f799cf16c34c6fe4d6110617  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdIme.java
+4bb442df9b74460062980a2c8bc24518965f4dd4c5e56e7c40b8712917c1e0a3  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdInput.java
 177301f49a52f4f7431841289da5f3ebcbc7e58d67c1cf546be6ca614974a373  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdPair.java
 843798e77021454c845daac1d873b33f4548015299ea40865a3bfb306783407d  ./flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/AdTls.java
 e8200c4fc8e07fda81e7f093c1ee85f99dcf2fe8697bcf2b28404b80892748f9  ./flutter/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml

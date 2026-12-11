@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
  *   w V       wheel, V = +1 up / -1 down
  *   k CODE    key press (down + up) of an Android key code, e.g. 3 HOME, 4 BACK, 23 DPAD_CENTER, 85 PLAY_PAUSE
  *   r         recents (double HOME: Google TV opens recents on it, KEYCODE_APP_SWITCH does nothing)
+ *   i ID [P]  keyboard: "ime enable/set ID"; P (previous keyboard) is set back when the helper ends
  *   q         quit
  * The first output line reports the capabilities: "RDAD-HELPER 1 uhid=1 keys=1".
  * Never throws to the caller: a failing capability is reported as 0 and its commands are ignored.
@@ -53,7 +54,10 @@ public final class AdHelper {
         boolean mouse = initUhid();
         System.out.println("RDAD-HELPER 1 uhid=" + (mouse ? 1 : 0) + " keys=" + (keys ? 1 : 0));
         System.out.flush();
-        Runtime.getRuntime().addShutdownHook(new Thread(AdHelper::destroyUhid));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            destroyUhid();
+            imeBack();
+        }));
         try {
             BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
             String line, next = null;
@@ -79,6 +83,7 @@ public final class AdHelper {
                         case "k": key(Integer.parseInt(p[1]), p.length > 2 ? Integer.parseInt(p[2]) : 0); break;
                         case "t": text(new String(hex(p[1]), StandardCharsets.UTF_8)); break;
                         case "r": key(3); Thread.sleep(80); key(3); break;
+                        case "i": ime(p[1], p.length > 2 ? p[2] : null); break;
                         case "q": return;
                         default: break;
                     }
@@ -91,7 +96,42 @@ public final class AdHelper {
             // stdin closed: the app's session is over
         } finally {
             destroyUhid();
+            imeBack();
         }
+    }
+
+    // ---- keyboard (#106): "i ID [PREV]" — enable and select the IME ID; PREV comes back when the helper ends.
+    // "i PREV" alone selects PREV (toggle off). Ids are checked and passed as arguments, no shell parsing.
+    private static final java.util.regex.Pattern IME_ID = java.util.regex.Pattern.compile("[A-Za-z0-9._]+/[A-Za-z0-9._$]+");
+    private static volatile String imeBackTo;
+
+    private static void ime(String id, String prev) throws Exception {
+        if (!IME_ID.matcher(id).matches() || (prev != null && !IME_ID.matcher(prev).matches())) return;
+        run("ime", "enable", id);
+        run("ime", "set", id);
+        imeBackTo = prev;
+        System.out.println("I " + id);
+        System.out.flush();
+    }
+
+    private static void imeBack() {
+        String prev = imeBackTo;
+        imeBackTo = null;
+        if (prev == null) return;
+        try {
+            run("ime", "set", prev);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void run(String... cmd) throws Exception {
+        Process pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        byte[] sink = new byte[512];
+        java.io.InputStream out = pr.getInputStream();
+        while (out.read(sink) >= 0) {
+            // drain (InputStream.readAllBytes is API 33+, the bedroom box is Android 11)
+        }
+        if (!pr.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) pr.destroy();
     }
 
     // ---- virtual mouse (UHID) ----

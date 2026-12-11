@@ -88,9 +88,48 @@ class FloatingWindowService : Service(), View.OnTouchListener {
         handler.removeCallbacks(runnable)
     }
 
+    private val isTvOverlay by lazy {
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    }
+
+    private fun createTvDot(windowManager: WindowManager) {
+        val dp = resources.displayMetrics.density
+        val size = (8 * dp + 0.5f).toInt().coerceAtLeast(1)
+        val inset = (24 * dp + 0.5f).toInt()
+        floatingView.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(0x99FFFFFF.toInt())
+        }
+        floatingView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = WindowManager.LayoutParams(
+            size, size,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else WindowManager.LayoutParams.TYPE_PHONE,
+            FLAG_LAYOUT_IN_SCREEN or FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.RIGHT
+            x = inset
+            y = inset
+        }
+        keepScreenOn = when (FFI.getLocalOption("keep-screen-on").lowercase()) {
+            "never" -> KeepScreenOn.NEVER
+            "service-on" -> KeepScreenOn.SERVICE_ON
+            else -> KeepScreenOn.DURING_CONTROLLED
+        }
+        updateKeepScreenOnLayoutParams()
+        windowManager.addView(floatingView, layoutParams)
+        viewCreated = true
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun createView(windowManager: WindowManager) {
         floatingView = ImageView(this)
+        if (isTvOverlay) {
+            createTvDot(windowManager)
+            return
+        }
         viewCreated = true
         originalDrawable = resources.getDrawable(R.drawable.floating_window, null)
         if (customSvg.isNotEmpty()) {
@@ -285,6 +324,7 @@ class FloatingWindowService : Service(), View.OnTouchListener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (isTvOverlay) return
         if (newConfig.orientation != lastOrientation) {
             lastOrientation = newConfig.orientation
             val wh = getScreenSize(windowManager)

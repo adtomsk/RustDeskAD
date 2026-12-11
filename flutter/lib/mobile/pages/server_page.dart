@@ -216,12 +216,57 @@ class _ServerPageState extends State<ServerPage> {
                             : ServiceNotRunningNotification(),
                         const ConnectionManager(),
                         const PermissionChecker(),
+                        if (isAndroid) const _RustDeskAdHelpButton(),
                         SizedBox.fromSize(size: const Size(0, 15.0)),
                       ],
                     ),
                   ),
                 )));
   }
+}
+
+class _RustDeskAdHelpButton extends StatefulWidget {
+  const _RustDeskAdHelpButton();
+  @override
+  State<_RustDeskAdHelpButton> createState() => _RustDeskAdHelpButtonState();
+}
+
+class _RustDeskAdHelpButtonState extends State<_RustDeskAdHelpButton> {
+  bool _isTv = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _configure();
+  }
+
+  Future<void> _configure() async {
+    try {
+      final tv = await gFFI.invokeMethodWithResult<bool>('rustdeskad_is_tv');
+      if (!mounted || tv != true) return;
+      setState(() => _isTv = true);
+      final id = await bind.mainGetMyId();
+      if (mounted) await gFFI.invokeMethod('rustdeskad_help_id', id);
+    } catch (_) {
+      // Do not log request data or expand visibility on failure.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => !_isTv
+      ? const SizedBox.shrink()
+      : ElevatedButton.icon(
+          icon: const Icon(Icons.help_outline),
+          label: const Text('Позвать на помощь'),
+          onPressed: () async {
+            try {
+              final id = await bind.mainGetMyId();
+              if (mounted) await gFFI.invokeMethod('rustdeskad_help_open', id);
+            } catch (_) {
+              if (mounted) showToast('Не удалось открыть запрос помощи');
+            }
+          },
+        );
 }
 
 void checkService() async {

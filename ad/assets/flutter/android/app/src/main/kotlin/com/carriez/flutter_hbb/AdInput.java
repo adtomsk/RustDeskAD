@@ -80,6 +80,10 @@ public final class AdInput {
     private static volatile boolean sizeSent;
     // Ctrl+Alt+M on the remote keyboard: virtual mouse off (upstream touch path) / on again (#106)
     private static volatile boolean mouseOff;
+    // #106 (hall 11.12): Android accelerates the mouse (500..3000 px/s, x3), absolute targets drift; the
+    // client's relative mode (type 5, its own cursor hidden) leaves only the box cursor — no mismatch
+    private static boolean relative;
+    private static final int MAX_REL = 10000;  // kMaxRelativeMouseDelta of the client
     private static boolean leftAsOk;
     private static long middleDownAt;
 
@@ -204,7 +208,18 @@ public final class AdInput {
         int type = mask & 7;
         int buttons = mask >> 3;
         switch (type) {
+            case 5: {  // client's "Relative mouse mode": its cursor is hidden, deltas move ours like a real mouse
+                relative = true;
+                int dx = Math.max(-MAX_REL, Math.min(MAX_REL, x)), dy = Math.max(-MAX_REL, Math.min(MAX_REL, y));
+                if (dx != 0 || dy != 0) queue.offer("m " + dx + " " + dy);
+                return true;
+            }
             case 0: {  // move (with or without buttons held): absolute target, the helper tracks the cursor
+                if (relative) {  // back from the relative mode: the tracked position is unknown
+                    relative = false;
+                    queue.offer("h");
+                    lastX = lastY = -1;
+                }
                 int px = Math.max(0, x) * scale, py = Math.max(0, y) * scale;
                 if (!sizeSent) {
                     android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -369,13 +384,14 @@ public final class AdInput {
 
     /** Session over: helper, virtual mouse, debugging and the own keyboard go back. */
     public static void stop() {
+        kbdWanted = false;
         final Context c = appCtx;
         if (c != null) {
             Thread t = new Thread(() -> restoreIme(c), "RustDeskAD-ime-restore");
             t.setDaemon(true);
             t.start();
         }
-        stopHelper();
+        stopHelper();  // the helper also puts the previous keyboard back when it ends
     }
 
     private static void stopHelper() {
@@ -524,6 +540,23 @@ public final class AdInput {
         t.start();
     }
 
+    /** The remote's toggle is on for this session (AdIme gives the keyboard back when it is not). */
+    static volatile boolean kbdWanted;
+
+    static String imePrev(Context c) {
+        try {
+            String prev = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_IME_PREV, null);
+            return prev != null && IME_ID.matcher(prev).matches() ? prev : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Own keyboard on. Android 14 (targetSdk 34+) forbids apps to read enabled_input_methods even with
+     * WRITE_SECURE_SETTINGS (hall 11.12: SecurityException), so the helper (shell/root) runs "ime enable/set"
+     * and puts the previous keyboard back itself when it ends; su and the settings are fallbacks.
+     */
     private static void imeOn(Context c) {
         try {
             String id = imeId(c);
@@ -532,17 +565,23 @@ public final class AdInput {
             if (cur != null && !cur.isEmpty() && !cur.equals(id) && !p.contains(PREF_IME_PREV)) {
                 p.edit().putString(PREF_IME_PREV, cur).commit();
             }
-            if (canToggleAdb(c)) {
+            String prev = imePrev(c);
+            kbdWanted = true;
+            if (mode(c) != MODE_A11Y) {
+                ensure(c);
+                for (int i = 0; i < 40 && !ready; i++) Thread.sleep(250);
+            }
+            if (ready && keysOk) {
+                queue.offer("i " + id + (prev != null ? " " + prev : ""));
+            } else if (!suIme(id, true) && canToggleAdb(c)) {
                 String en = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
                 if (!imeListed(en, id)) {
                     Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS,
                             en == null || en.isEmpty() ? id : en + ":" + id);
                 }
                 Settings.Secure.putString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, id);
-            } else {
-                suIme(id, true);
             }
-            Log.d(TAG, "keyboard: own " + imeIsDefault(c));
+            Log.d(TAG, "keyboard on via " + (ready ? via : "settings/su"));
         } catch (Throwable t) {
             Log.d(TAG, "keyboard on: " + t);
         }
@@ -559,16 +598,23 @@ public final class AdInput {
 
     /** The keyboard that was current before ours comes back (end of session, toggle off, app start). */
     static void restoreIme(Context c) {
+        kbdWanted = false;
         try {
             android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            String prev = p.getString(PREF_IME_PREV, null);
-            if (prev == null) return;
-            if (imeIsDefault(c) && IME_ID.matcher(prev).matches()) {
-                if (canToggleAdb(c)) {
+            String prev = imePrev(c);
+            if (prev == null) {
+                p.edit().remove(PREF_IME_PREV).commit();
+                return;
+            }
+            if (imeIsDefault(c)) {
+                boolean done = AdIme.switchBack(prev);  // the current IME may switch itself, no rights needed
+                if (!done && ready && keysOk) done = queue.offer("i " + prev);
+                if (!done) done = suIme(prev, false);
+                if (!done && canToggleAdb(c)) {
                     Settings.Secure.putString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, prev);
-                } else if (!suIme(prev, false)) {
-                    return;  // keep the mark: retried at the next app start
+                    done = true;
                 }
+                if (!done) return;  // keep the mark: AdIme gives the keyboard back at its next input
             }
             p.edit().remove(PREF_IME_PREV).commit();
             Log.d(TAG, "keyboard restored: " + prev);
