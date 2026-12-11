@@ -920,7 +920,8 @@ DESKTOP_TOOLBAR = 'flutter/lib/desktop/widgets/remote_toolbar.dart'
 PASTE_ANCHOR = '    toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));\n'
 PASTE_BUTTON = """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn &&
         pi.platform == kPeerPlatformAndroid) {
-      toolbarItems.add(Obx(() {
+      // No Obx: keyboard/viewOnly are ChangeNotifier fields, Obx without Rx throws (gray screen).
+      toolbarItems.add(Builder(builder: (context) {
         final ffi = widget.ffi;
         final model = ffi.ffiModel;
         if (model.keyboard && !model.viewOnly) {

@@ -853,7 +853,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     if (!isWeb && widget.ffi.connType == ConnType.defaultConn &&
         pi.platform == kPeerPlatformAndroid) {
-      toolbarItems.add(Obx(() {
+      // No Obx: keyboard/viewOnly are ChangeNotifier fields, Obx without Rx throws (gray screen).
+      toolbarItems.add(Builder(builder: (context) {
         final ffi = widget.ffi;
         final model = ffi.ffiModel;
         if (model.keyboard && !model.viewOnly) {
