@@ -760,6 +760,25 @@ class _RemotePageState extends State<RemotePage>
                   },
                   inputModel: _ffi.inputModel,
                   child: getBodyForDesktop(context))),
+          // RustDeskAD #106: visible hint while relative mouse mode is on
+          Positioned(
+              top: 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                  child: Obx(() => _ffi.inputModel.relativeMouseMode.value
+                      ? Center(
+                          child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.45),
+                                  borderRadius: BorderRadius.circular(8)),
+                              child: Text(
+                                  'Мышь управляет приставкой · выход: ${isMacOS ? 'Cmd+G' : 'Ctrl+Alt'}',
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 14))))
+                      : const SizedBox.shrink()))),
           Stack(
             children: [
               _ffi.ffiModel.pi.isSet.isTrue &&

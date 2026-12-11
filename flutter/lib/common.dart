@@ -1014,6 +1014,8 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       onInputMode: (m) => bind.sessionSendMouse(
           sessionId: session.sessionId,
           msg: json.encode({'type': 'up', 'buttons': 'forward', 'x': '$m', 'y': '0'})),
+      relativeMouse: isDesktop ? session.inputModel.relativeMouseMode : null,
+      onRelativeMouse: isDesktop ? session.inputModel.toggleRelativeMouseMode : null,
     );
   }
 

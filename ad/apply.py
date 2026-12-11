@@ -590,6 +590,79 @@ MIGRATIONS += [
     (OVERLAY, REMOTE_UI_V3, REMOTE_UI),
     ('flutter/lib/common.dart', OVERLAY_SIZE_V3, OVERLAY_SIZE),
 ]
+# #106 (11.12.2026, владелец после сборки 24: «понравился относительный режим… прикрепим к нажатию иконки
+# мыши», клавиатурный тумблер «эффекта не даёт»; проверка планшета UHID на Homatics — ядро создаёт event,
+# узла /dev/input нет, Android устройство не видит): значок мыши в пульте = относительный режим upstream
+# (только ПК-клиент; виртуальная мышь включается x = 101), тумблер клавиатуры убран (AdIme остаётся в коде).
+REMOTE_UI_V4 = REMOTE_UI
+REMOTE_MOUSE_FIELDS_V4 = '''  Widget _mouseToggle() {
+    final rel = relativeMouse;
+    final toggle = onRelativeMouse;
+    if (rel == null || toggle == null) return const SizedBox.shrink();
+    return Obx(() => IconButton(
+        tooltip: rel.value
+            ? 'Мышь управляет приставкой (выход: Ctrl+Alt)'
+            : 'Управлять курсором приставки мышью',
+        color: rel.value ? Colors.lightGreenAccent : Colors.white,
+        splashRadius: kDesktopIconButtonSplashRadius,
+        iconSize: 22 * scale,
+        icon: const Icon(Icons.mouse),
+        onPressed: () {
+          onInputMode?.call(101);
+          toggle();
+        }));
+  }
+
+'''
+REMOTE_MENU_ROW_V3 = REMOTE_MENU_ROW + '''                        if (inputInfo != null && inputInfo!.isNotEmpty)
+                          Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [_mouseToggle()]),
+'''
+assert REMOTE_UI_V4.count(REMOTE_MOUSE_FIELDS) == 1 and REMOTE_UI_V4.count(REMOTE_MENU_ROW_V2) == 1
+REMOTE_UI = REMOTE_UI_V4.replace(REMOTE_MOUSE_FIELDS, REMOTE_MOUSE_FIELDS_V4).replace(
+    REMOTE_MENU_ROW_V2, REMOTE_MENU_ROW_V3)
+REMOTE_FIELDS_V4_OLD = '  final void Function(int mode)? onInputMode;\n'
+REMOTE_FIELDS_V4_NEW = REMOTE_FIELDS_V4_OLD + (
+    '  // RustDeskAD #106: relative mouse mode of the desktop client (null on phones)\n'
+    '  final RxBool? relativeMouse;\n'
+    '  final VoidCallback? onRelativeMouse;\n')
+assert REMOTE_UI.count(REMOTE_FIELDS_V4_OLD) == 1
+REMOTE_UI = REMOTE_UI.replace(REMOTE_FIELDS_V4_OLD, REMOTE_FIELDS_V4_NEW)
+OVERLAY_CTOR_V2 = OVERLAY_CTOR
+OVERLAY_CTOR = OVERLAY_CTOR_V2 + '      this.relativeMouse,\n      this.onRelativeMouse,\n'
+COMMON_ARGS_V2 = COMMON_ARGS
+COMMON_ARGS = COMMON_ARGS_V2 + (
+    '      relativeMouse: isDesktop ? session.inputModel.relativeMouseMode : null,\n'
+    '      onRelativeMouse: isDesktop ? session.inputModel.toggleRelativeMouseMode : null,\n')
+MIGRATIONS += [
+    (OVERLAY, REMOTE_UI_V4, REMOTE_UI),
+    (OVERLAY, OVERLAY_CTOR_V2, OVERLAY_CTOR),
+    ('flutter/lib/common.dart', COMMON_ARGS_V2, COMMON_ARGS),
+]
+# Постоянная полупрозрачная надпись в окне сеанса, пока включён относительный режим (upstream — только toast).
+DESKTOP_REMOTE_PAGE = 'flutter/lib/desktop/pages/remote_page.dart'
+REL_HINT_ANCHOR = '                  child: getBodyForDesktop(context))),\n'
+REL_HINT = '''          // RustDeskAD #106: visible hint while relative mouse mode is on
+          Positioned(
+              top: 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                  child: Obx(() => _ffi.inputModel.relativeMouseMode.value
+                      ? Center(
+                          child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.45),
+                                  borderRadius: BorderRadius.circular(8)),
+                              child: Text(
+                                  'Мышь управляет приставкой · выход: ${isMacOS ? 'Cmd+G' : 'Ctrl+Alt'}',
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 14))))
+                      : const SizedBox.shrink()))),
+'''
 # Rust: способы ввода приставки в platform_additions (на Android upstream их не заполняет)
 CONN_RS = 'src/server/connection.rs'
 CONN_ADDITIONS_OLD = ('        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]\n'
@@ -942,6 +1015,7 @@ PASTE_BUTTON = """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn 
     }
 """
 REPLACEMENTS += [(DESKTOP_TOOLBAR, PASTE_ANCHOR, PASTE_BUTTON + PASTE_ANCHOR)]
+REPLACEMENTS += [(DESKTOP_REMOTE_PAGE, REL_HINT_ANCHOR, REL_HINT_ANCHOR + REL_HINT)]
 
 MAIN_ACTIVITY = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt'
 SERVER_PAGE = 'flutter/lib/mobile/pages/server_page.dart'

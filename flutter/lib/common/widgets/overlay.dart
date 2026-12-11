@@ -182,6 +182,8 @@ class DraggableMobileActions extends StatelessWidget {
       this.onVolumeDown,
       this.inputInfo,
       this.onInputMode,
+      this.relativeMouse,
+      this.onRelativeMouse,
       required this.position,
       required this.width,
       required this.height,
@@ -202,67 +204,28 @@ class DraggableMobileActions extends StatelessWidget {
   // RustDeskAD #106: input methods of the TV box (JSON from platform_additions) and the choice callback
   final String? inputInfo;
   final void Function(int mode)? onInputMode;
+  // RustDeskAD #106: relative mouse mode of the desktop client (null on phones)
+  final RxBool? relativeMouse;
+  final VoidCallback? onRelativeMouse;
   static final ValueNotifier<int> _inputMode = ValueNotifier<int>(-1);
   static const List<String> _inputNames = ['Авто', 'Root', 'ADB', 'Спецвозможности'];
 
-  static final ValueNotifier<int> _mouseOn = ValueNotifier<int>(-1);
-  static String _mouseFor = '';  // choice belongs to this connection (describe has its uptime)
-
   Widget _mouseToggle() {
-    int infoMouse = 1;
-    try {
-      infoMouse = (jsonDecode(inputInfo ?? '') as Map<String, dynamic>)['mouse'] as int? ?? 1;
-    } catch (_) {}
-    return ValueListenableBuilder<int>(
-        valueListenable: _mouseOn,
-        builder: (_, chosen, __) {
-          final on = (chosen >= 0 && _mouseFor == inputInfo ? chosen : infoMouse) == 1;
-          return IconButton(
-              tooltip: on ? 'Мышь включена (нажать — касания)' : 'Касания (нажать — мышь)',
-              color: on ? Colors.lightGreenAccent : Colors.grey,
-              splashRadius: kDesktopIconButtonSplashRadius,
-              iconSize: 22 * scale,
-              icon: Icon(on ? Icons.mouse : Icons.touch_app),
-              onPressed: () {
-                _mouseFor = inputInfo ?? '';
-                _mouseOn.value = on ? 0 : 1;
-                onInputMode?.call(on ? 100 : 101);
-              });
-        });
-  }
-
-  static final ValueNotifier<int> _kbdOn = ValueNotifier<int>(-1);
-  static String _kbdFor = '';
-
-  Widget _kbdToggle() {
-    Map<String, dynamic> info = {};
-    try {
-      info = jsonDecode(inputInfo ?? '') as Map<String, dynamic>;
-    } catch (_) {}
-    final ok = (info['kbdOk'] as int? ?? 0) == 1;
-    final infoKbd = info['kbd'] as int? ?? 0;
-    return ValueListenableBuilder<int>(
-        valueListenable: _kbdOn,
-        builder: (_, chosen, __) {
-          final on = ok && (chosen >= 0 && _kbdFor == inputInfo ? chosen : infoKbd) == 1;
-          return IconButton(
-              tooltip: !ok
-                  ? 'Клавиатура RustDeskAD недоступна (нет прав)'
-                  : on
-                      ? 'Клавиатура RustDeskAD: текст на любом языке (нажать — прежняя)'
-                      : 'Прежняя клавиатура (нажать — RustDeskAD, кириллица)',
-              color: on ? Colors.lightGreenAccent : Colors.grey,
-              splashRadius: kDesktopIconButtonSplashRadius,
-              iconSize: 22 * scale,
-              icon: Icon(on ? Icons.keyboard : Icons.keyboard_hide),
-              onPressed: !ok
-                  ? null
-                  : () {
-                      _kbdFor = inputInfo ?? '';
-                      _kbdOn.value = on ? 0 : 1;
-                      onInputMode?.call(on ? 102 : 103);
-                    });
-        });
+    final rel = relativeMouse;
+    final toggle = onRelativeMouse;
+    if (rel == null || toggle == null) return const SizedBox.shrink();
+    return Obx(() => IconButton(
+        tooltip: rel.value
+            ? 'Мышь управляет приставкой (выход: Ctrl+Alt)'
+            : 'Управлять курсором приставки мышью',
+        color: rel.value ? Colors.lightGreenAccent : Colors.white,
+        splashRadius: kDesktopIconButtonSplashRadius,
+        iconSize: 22 * scale,
+        icon: const Icon(Icons.mouse),
+        onPressed: () {
+          onInputMode?.call(101);
+          toggle();
+        }));
   }
 
   Widget _inputMenu() {
@@ -364,7 +327,7 @@ class DraggableMobileActions extends StatelessWidget {
                         if (inputInfo != null && inputInfo!.isNotEmpty)
                           Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [_mouseToggle(), _kbdToggle()]),
+                              children: [_mouseToggle()]),
                       ],
                     ),
                   )));
