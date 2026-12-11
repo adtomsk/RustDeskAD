@@ -1007,6 +1007,8 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       onHomePressed: session.inputModel.onMobileHome,
       onRecentPressed: session.inputModel.onMobileApps,
       onHidePressed: onHide,
+      relativeMouse: session.inputModel.relativeMouseMode,
+      onRelativeMouse: session.inputModel.toggleRelativeMouseMode,
       onKeyPressed: (k) => session.inputModel.inputKey(k),
       onVolumeUp: session.inputModel.onMobileVolumeUp,
       onVolumeDown: session.inputModel.onMobileVolumeDown,
@@ -1014,8 +1016,6 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       onInputMode: (m) => bind.sessionSendMouse(
           sessionId: session.sessionId,
           msg: json.encode({'type': 'up', 'buttons': 'forward', 'x': '$m', 'y': '0'})),
-      relativeMouse: isDesktop ? session.inputModel.relativeMouseMode : null,
-      onRelativeMouse: isDesktop ? session.inputModel.toggleRelativeMouseMode : null,
     );
   }
 

@@ -640,6 +640,53 @@ MIGRATIONS += [
     (OVERLAY, OVERLAY_CTOR_V2, OVERLAY_CTOR),
     ('flutter/lib/common.dart', COMMON_ARGS_V2, COMMON_ARGS),
 ]
+# Телефон (11.12, владелец: «при переносе пальца попадает в случайное место… если курсор бы не передвигался
+# при пальце»): для приставки Android телефон всегда в режиме касаний — касание шлёт точку пальца. Значок мыши
+# и на телефоне включает относительный режим; пока он включён, телефон — тачпад (режим «мышь» upstream:
+# ведение пальцем — смещение, касание — щелчок там, где курсор), без абсолютных перемещений курсора.
+COMMON_ARGS_V3 = COMMON_ARGS
+# новые строки — сразу после onHidePressed: так ни одна прежняя версия (V1–V3) не входит в новую целиком
+# и старые миграции не срабатывают повторно
+_HIDE = '      onHidePressed: onHide,\n'
+assert COMMON_ARGS_V2.startswith(_HIDE)
+COMMON_ARGS = _HIDE + (
+    '      relativeMouse: session.inputModel.relativeMouseMode,\n'
+    '      onRelativeMouse: session.inputModel.toggleRelativeMouseMode,\n') + COMMON_ARGS_V2[len(_HIDE):]
+MIGRATIONS += [('flutter/lib/common.dart', COMMON_ARGS_V3, COMMON_ARGS)]
+REMOTE_INPUT = 'flutter/lib/common/widgets/remote_input.dart'
+MOBILE_REL = [
+    (REMOTE_INPUT,
+     '  bool get handleTouch => (isDesktop || isWebDesktop) || ffiModel.touchMode;\n',
+     '  // RustDeskAD #106: in relative mouse mode a phone is a touchpad (mouse mode), not touch\n'
+     '  bool get handleTouch => (isDesktop || isWebDesktop) ||\n'
+     '      (ffiModel.touchMode && !inputModel.relativeMouseMode.value);\n'),
+    (REMOTE_INPUT,
+     '      if (!visible.contains(Offset(cursorX, cursorY))) {\n',
+     '      if (!inputModel.relativeMouseMode.value &&  // RustDeskAD #106: no absolute jump\n'
+     '          !visible.contains(Offset(cursorX, cursorY))) {\n'),
+]
+MOBILE_REMOTE_PAGE = 'flutter/lib/mobile/pages/remote_page.dart'
+MOBILE_HINT_ANCHOR = '  Widget withKeyHelpTools(Widget body) => Stack(children: [\n        Positioned.fill(child: body),\n'
+MOBILE_HINT = '''        // RustDeskAD #106: visible hint while relative mouse mode is on
+        Positioned(
+            top: 8,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+                child: Obx(() => gFFI.inputModel.relativeMouseMode.value
+                    ? Center(
+                        child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.45),
+                                borderRadius: BorderRadius.circular(8)),
+                            child: const Text(
+                                'Палец — тачпад · выход: значок мыши в пульте',
+                                style: TextStyle(
+                                    color: Colors.white70, fontSize: 13))))
+                    : const SizedBox.shrink()))),
+'''
 # Постоянная полупрозрачная надпись в окне сеанса, пока включён относительный режим (upstream — только toast).
 DESKTOP_REMOTE_PAGE = 'flutter/lib/desktop/pages/remote_page.dart'
 REL_HINT_ANCHOR = '                  child: getBodyForDesktop(context))),\n'
@@ -1016,6 +1063,7 @@ PASTE_BUTTON = """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn 
 """
 REPLACEMENTS += [(DESKTOP_TOOLBAR, PASTE_ANCHOR, PASTE_BUTTON + PASTE_ANCHOR)]
 REPLACEMENTS += [(DESKTOP_REMOTE_PAGE, REL_HINT_ANCHOR, REL_HINT_ANCHOR + REL_HINT)]
+REPLACEMENTS += MOBILE_REL + [(MOBILE_REMOTE_PAGE, MOBILE_HINT_ANCHOR, MOBILE_HINT_ANCHOR + MOBILE_HINT)]
 
 MAIN_ACTIVITY = 'flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt'
 SERVER_PAGE = 'flutter/lib/mobile/pages/server_page.dart'

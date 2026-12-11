@@ -113,7 +113,9 @@ class _RawTouchGestureDetectorRegionState
   FFI get ffi => widget.ffi;
   FfiModel get ffiModel => widget.ffiModel;
   InputModel get inputModel => widget.inputModel;
-  bool get handleTouch => (isDesktop || isWebDesktop) || ffiModel.touchMode;
+  // RustDeskAD #106: in relative mouse mode a phone is a touchpad (mouse mode), not touch
+  bool get handleTouch => (isDesktop || isWebDesktop) ||
+      (ffiModel.touchMode && !inputModel.relativeMouseMode.value);
   SessionID get sessionId => ffi.sessionId;
   bool get canvasLocked => isMobile && ffi.canvasModel.locked;
 
@@ -398,7 +400,8 @@ class _RawTouchGestureDetectorRegionState
       final visible =
           ffi.cursorModel.getVisibleRect().inflate(1); // extend edges
       final size = MediaQueryData.fromView(View.of(context)).size;
-      if (!visible.contains(Offset(cursorX, cursorY))) {
+      if (!inputModel.relativeMouseMode.value &&  // RustDeskAD #106: no absolute jump
+          !visible.contains(Offset(cursorX, cursorY))) {
         await ffi.cursorModel.move(size.width / 2, size.height / 2);
       }
     }
